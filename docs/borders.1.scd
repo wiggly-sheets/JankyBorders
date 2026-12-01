@@ -163,13 +163,24 @@ API, thereby being faster than comparable tools.
 	Supported values: _stack_, _floating_, _bsp_, and _none_.
 
 *blacklist=<application_list>*
-	The applications specified here are excluded from being bordered. For
-	example, blacklist="Safari,kitty" excludes Safari and kitty from being
-	bordered.
+	The applications specified here are excluded from being bordered.
+	Each entry starts with the application name and may optionally append
+	_:<regex>_ to match specific window titles using POSIX extended regular
+	expressions. Rules without a regex exclude every window of the
+	application, while multiple rules for the same application can target
+	different titles. For example,
+	blacklist="Safari,kitty:^Scratch$,kitty:^Terminus$" excludes all Safari
+	windows and kitty windows whose titles match either expression. Window
+	titles are read through the accessibility API and are only looked up when
+	a rule carries a regex.
 
 *whitelist=<application_list>*
-	Once this list is populated, only applications listed here are considered
-	for receiving a border. If the whitelist is empty (default) it is inactive.
+	Once this list is populated, only windows that match at least one rule are
+	considered for a border. If the whitelist is empty (default) it is
+	inactive. The format mirrors *blacklist=*: each entry begins with the
+	application name and may append _:<regex>_ to target specific window
+	titles. Rules without a regex allow every window of that application, and
+	the blacklist is evaluated afterwards, so it can still exclude subsets.
 
 If an instance of *borders* is already running, subsequent invocations will
 update the existing process with the new arguments.
@@ -225,8 +236,9 @@ could be issued. The file is read by _/bin/sh_ and does not need to be executabl
 	A comma-separated list of 2-16 solid _0xAARRGGBB_ colors.
 
 *<application_list>*
-	A comma separated list of application names. This argument should be
-	quoted.
+	A comma separated list of application rules. Each rule starts with an
+	application name and may optionally append _:<regex>_ to match window
+	titles. This argument should be quoted.
 
 # BUGS
 

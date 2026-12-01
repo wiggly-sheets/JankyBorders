@@ -19,7 +19,7 @@ int main(void) {
   struct settings original = {};
   settings_init_filter_tables(&original, 8, hash_string, compare_string);
   char safari[] = "Safari";
-  _table_add(&original.blacklist, safari, sizeof(safari), (void*)true);
+  _table_add(&original.blacklist, safari, sizeof(safari), app_rule_create());
 
   struct settings clone;
   settings_clone(&clone, &original);
@@ -35,6 +35,7 @@ int main(void) {
   settings_take_filter_ownership(&snapshot);
   assert(snapshot.owns_filter_tables);
   assert(snapshot.blacklist.buckets != clone.blacklist.buckets);
+  settings_free_filter_values(&snapshot.blacklist);
   table_clear(&snapshot.blacklist);
   assert(!table_find(&snapshot.blacklist, safari));
   assert(table_find(&clone.blacklist, safari));
@@ -45,7 +46,7 @@ int main(void) {
   _table_add(&replacement.blacklist,
              firefox,
              sizeof(firefox),
-             (void*)true);
+             app_rule_create());
   settings_replace(&replacement, &clone);
   assert(replacement.owns_filter_tables);
   assert(table_find(&replacement.blacklist, safari));

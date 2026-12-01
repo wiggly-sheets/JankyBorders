@@ -54,6 +54,7 @@ Every border setting can be changed at runtime by running `borders` again with n
 - `toggle=on` hides every border without losing the current colors or widths
 - `apply-to=<window-id>` changes one window at a time from a script
 - Adaptive corners: a detected radius of `0` or `1` stays perfectly square across both layers
+- `blacklist` / `whitelist` filter by application, optionally with a window-title regex (`whitelist="kitty:^Work"`)
 
 ### Double borders
 

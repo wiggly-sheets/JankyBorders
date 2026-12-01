@@ -106,6 +106,18 @@ int main(void) {
   assert(!table_find(&settings.blacklist, "kitty"));
   assert(table_find(&snapshot.blacklist, "kitty"));
 
+  char title_rules[] = "blacklist=kitty:^Scratch$,Safari";
+  assert(parse_one(&settings, title_rules) == BORDER_UPDATE_MASK_RECREATE_ALL);
+  struct app_rule* kitty = table_find(&settings.blacklist, "kitty");
+  assert(kitty && !kitty->match_all_windows && kitty->pattern_count == 1);
+  assert(app_rule_matches(kitty, "Scratch"));
+  assert(!app_rule_matches(kitty, "Terminus"));
+  struct app_rule* safari = table_find(&settings.blacklist, "Safari");
+  assert(safari && safari->match_all_windows);
+  char invalid_rule[] = "blacklist=kitty:[";
+  assert(parse_one(&settings, invalid_rule) == BORDER_UPDATE_MASK_RECREATE_ALL);
+  assert(!table_find(&settings.blacklist, "kitty"));
+
   char oversized[SETTINGS_MAX_TOKEN_LENGTH + 2];
   memset(oversized, 'x', sizeof(oversized) - 1);
   oversized[sizeof(oversized) - 1] = '\0';

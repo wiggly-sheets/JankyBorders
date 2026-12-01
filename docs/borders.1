@@ -5,7 +5,7 @@
 .nh
 .ad l
 .\" Begin generated content:
-.TH "borders" "1" "2026\-08\-10"
+.TH "borders" "1" "2026\-12\-01"
 .PP
 .SH NAME
 .PP
@@ -26,7 +26,8 @@ API, thereby being faster than comparable tools.\&
 .PP
 \fBstyle=<style>\fR
 .RS 4
-Specifies the style of the border (either \fIround\fR or \fIsquare\fR)
+Specifies the border style: \fIround\fR, \fIuniform\fR, \fIsquare\fR, or \fInone\fR.\&
+\fInone\fR disables border drawing without discarding the other settings.\&
 For adaptive round borders, windows reporting a corner radius of \fI0\fR or \fI1\fR
 remain completely square across both double\-border layers.\&
 .PP
@@ -50,7 +51,7 @@ animation=none by itself to disable animations.\&
 \fBanimation_duration=<seconds>\fR
 .RS 4
 Sets the duration shared by all selected focus animations in seconds.\&
-The value must be finite and greater than zero.\& The default is \fI0.\&25\fR.\&
+The value must be from \fI0.\&01\fR through \fI60\fR.\& The default is \fI0.\&25\fR.\&
 .PP
 .RE
 \fBanimation_easing=<easing>\fR
@@ -77,7 +78,8 @@ Sets the border color for all windows not in focus.\&
 \fBbackground_color=<color>\fR
 .RS 4
 Sets the background fill color for all windows (only \fI0xAARRGGBB\fR arguments supported).\&
-The background is kept below the application window regardless of the border order.\&
+With the default \fIbackground_host=auto\fR, the fill is kept below the application
+window regardless of the border order.\& Explicit host selection can change this.\&
 Acts as the fallback when a focused\-state override is not configured.\&
 .PP
 .RE
@@ -105,7 +107,6 @@ and keeps blur inside the application bounds.\&
 .RS 4
 Sets the background blur radius.\& Values are clamped to \fI50\fR; \fI0\fR disables blur.\&
 The blur layer remains below the application window and works with both
-\fIorder=above\fR and \fIorder=below\fR.\& Below\-order borders reuse their existing window;
 \fIorder=above\fR and \fIorder=below\fR.\& Below\-order borders reuse their existing window;
 above\-order borders use a companion window.\& Blur uses a private macOS API and
 may affect performance.\& Acts as the fallback when a focused\-state override is
@@ -135,13 +136,14 @@ to dim inactive windows.\& \fIoff\fR is default.\&
 Determines the width of the border.\& For example, width=5.\&0 creates a border
 5.\&0 points wide.\& For double colors, \fIwidth=double(4.\&0,2.\&0)\fR configures the
 outer and inner widths respectively.\& A scalar width applies to both layers;
-for a single color, only the first double width is used.\&
+for a single color, only the first double width is used.\& Widths must be from
+\fI0.\&1\fR through \fI256\fR points.\&
 .PP
 .RE
 \fBdouble_gap=<float>\fR
 .RS 4
 Sets the transparent gap between double\-border layers.\& The value must be
-finite and non\-negative.\& The default is \fI0\fR.\&
+from \fI0\fR through \fI256\fR.\& The default is \fI0\fR.\&
 .PP
 .RE
 \fBposition=<position>\fR
@@ -203,12 +205,13 @@ borders remain static.\&
 .RE
 \fBshimmer_duration=<float>\fR
 .RS 4
-Seconds between adjacent shimmer colors.\& Default: \fI3.\&0\fR.\&
+Seconds between adjacent shimmer colors, from \fI1/120\fR through \fI3600\fR.\&
+Default: \fI3.\&0\fR.\&
 .PP
 .RE
 \fBshimmer_fps=<float>\fR
 .RS 4
-Shimmer redraw rate from greater than \fI0\fR through \fI120\fR.\& Default: \fI30\fR.\&
+Shimmer redraw rate from \fI0.\&1\fR through \fI120\fR.\& Default: \fI30\fR.\&
 .PP
 .RE
 \fBstack_color=<color>\fR, \fBfloating_color=<color>\fR, \fBbsp_color=<color>\fR
@@ -226,15 +229,26 @@ Supported values: \fIstack\fR, \fIfloating\fR, \fIbsp\fR, and \fInone\fR.\&
 .RE
 \fBblacklist=<application_list>\fR
 .RS 4
-The applications specified here are excluded from being bordered.\& For
-example, blacklist="Safari,kitty" excludes Safari and kitty from being
-bordered.\&
+The applications specified here are excluded from being bordered.\&
+Each entry starts with the application name and may optionally append
+\fI:<regex>\fR to match specific window titles using POSIX extended regular
+expressions.\& Rules without a regex exclude every window of the
+application, while multiple rules for the same application can target
+different titles.\& For example,
+blacklist="Safari,kitty:\(haScratch$,kitty:\(haTerminus$" excludes all Safari
+windows and kitty windows whose titles match either expression.\& Window
+titles are read through the accessibility API and are only looked up when
+a rule carries a regex.\&
 .PP
 .RE
 \fBwhitelist=<application_list>\fR
 .RS 4
-Once this list is populated, only applications listed here are considered
-for receiving a border.\& If the whitelist is empty (default) it is inactive.\&
+Once this list is populated, only windows that match at least one rule are
+considered for a border.\& If the whitelist is empty (default) it is
+inactive.\& The format mirrors \fBblacklist=\fR: each entry begins with the
+application name and may append \fI:<regex>\fR to target specific window
+titles.\& Rules without a regex allow every window of that application, and
+the blacklist is evaluated afterwards, so it can still exclude subsets.\&
 .PP
 .RE
 If an instance of \fBborders\fR is already running, subsequent invocations will
@@ -242,7 +256,7 @@ update the existing process with the new arguments.\&
 .PP
 If no instance of \fBborders\fR is running and no arguments are supplied, we try
 to execute a file at \(ti/.\&config/borders/bordersrc where a configuration command
-could be issued.\&
+could be issued.\& The file is read by \fI/bin/sh\fR and does not need to be executable.\&
 .PP
 .SH NOMENCLATURE
 .PP
@@ -316,8 +330,9 @@ A comma\-separated list of 2\-16 solid \fI0xAARRGGBB\fR colors.\&
 .RE
 \fB<application_list>\fR
 .RS 4
-A comma separated list of application names.\& This argument should be
-quoted.\&
+A comma separated list of application rules.\& Each rule starts with an
+application name and may optionally append \fI:<regex>\fR to match window
+titles.\& This argument should be quoted.\&
 .PP
 .RE
 .SH BUGS

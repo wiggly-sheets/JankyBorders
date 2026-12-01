@@ -5,6 +5,7 @@
 #include "misc/drawing.h"
 #include "animation.h"
 #include "hashtable.h"
+#include "misc/app_rules.h"
 
 #define BORDER_ORDER_ABOVE 1
 #define BORDER_ORDER_BELOW -1
@@ -126,8 +127,21 @@ static inline void settings_reset_filter_tables(struct settings* settings) {
   settings->owns_filter_tables = false;
 }
 
+static inline void settings_free_filter_values(struct table* table) {
+  if (!table->buckets) return;
+  for (int i = 0; i < table->capacity; ++i) {
+    struct bucket* bucket = table->buckets[i];
+    while (bucket) {
+      app_rule_free((struct app_rule*)bucket->value);
+      bucket = bucket->next;
+    }
+  }
+}
+
 static inline void settings_destroy(struct settings* settings) {
   if (!settings || !settings->owns_filter_tables) return;
+  settings_free_filter_values(&settings->blacklist);
+  settings_free_filter_values(&settings->whitelist);
   table_free(&settings->blacklist);
   table_free(&settings->whitelist);
   settings_reset_filter_tables(settings);
@@ -153,10 +167,11 @@ static inline void settings_clone_filter_table(struct table* destination,
     struct bucket* bucket = source->buckets[i];
     while (bucket) {
       const char* key = bucket->key;
+      struct app_rule* rule = app_rule_clone(bucket->value);
       _table_add(destination,
                  bucket->key,
                  (int)strlen(key) + 1,
-                 bucket->value);
+                 rule);
       bucket = bucket->next;
     }
   }

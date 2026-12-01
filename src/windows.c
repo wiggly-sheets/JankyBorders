@@ -24,20 +24,91 @@ bool g_mission_control_active = false;
 
 static bool windows_border_shimmer_enabled(struct border* border);
 
-static bool window_in_list(struct table* list, char* app_name) {
-  if (table_find(list, app_name)) return true;
-  return false;
+static char* window_copy_string(CFStringRef value) {
+  if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return NULL;
+  CFIndex length = CFStringGetLength(value);
+  CFIndex max_size = CFStringGetMaximumSizeForEncoding(length,
+                                                       kCFStringEncodingUTF8);
+  char* buffer = malloc(max_size + 1);
+  if (!buffer) return NULL;
+  if (!CFStringGetCString(value, buffer, max_size + 1, kCFStringEncodingUTF8)) {
+    free(buffer);
+    return NULL;
+  }
+  return buffer;
 }
 
-static bool app_allowed(struct settings* settings, char* app_name) {
-  if (settings->whitelist_enabled
-      && !window_in_list(&settings->whitelist, app_name)) {
-    return false;
+static char* window_copy_title(uint32_t wid, pid_t pid) {
+  if (!ax_check_trust(true)) return NULL;
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  if (!app) return NULL;
+
+  CFArrayRef window_list = NULL;
+  char* title = NULL;
+  AXError error = AXUIElementCopyAttributeValue(app,
+                                                kAXWindowsAttribute,
+                                                (CFTypeRef*)&window_list);
+  if (error == kAXErrorSuccess && window_list) {
+    CFIndex count = CFArrayGetCount(window_list);
+    for (CFIndex i = 0; i < count; ++i) {
+      AXUIElementRef window = CFArrayGetValueAtIndex(window_list, i);
+      if (!window) continue;
+
+      uint32_t window_id = 0;
+      _AXUIElementGetWindow(window, &window_id);
+      if (window_id != wid) continue;
+
+      CFStringRef title_ref = NULL;
+      if (AXUIElementCopyAttributeValue(window,
+                                        kAXTitleAttribute,
+                                        (CFTypeRef*)&title_ref)
+          == kAXErrorSuccess) {
+        title = window_copy_string(title_ref);
+      }
+      if (title_ref) CFRelease(title_ref);
+      break;
+    }
   }
-  if (settings->blacklist_enabled
-      && window_in_list(&settings->blacklist, app_name)) {
-    return false;
+
+  if (window_list) CFRelease(window_list);
+  CFRelease(app);
+  return title;
+}
+
+static bool app_allowed(struct settings* settings,
+                        char* app_name,
+                        uint32_t wid,
+                        pid_t pid) {
+  char* title = NULL;
+
+  if (settings->whitelist_enabled) {
+    struct app_rule* rule = table_find(&settings->whitelist, app_name);
+    if (!rule) return false;
+    if (!rule->match_all_windows) {
+      title = window_copy_title(wid, pid);
+      if (!app_rule_matches(rule, title)) {
+        free(title);
+        return false;
+      }
+    }
   }
+
+  if (settings->blacklist_enabled) {
+    struct app_rule* rule = table_find(&settings->blacklist, app_name);
+    if (rule) {
+      if (rule->match_all_windows) {
+        free(title);
+        return false;
+      }
+      if (!title) title = window_copy_title(wid, pid);
+      if (app_rule_matches(rule, title)) {
+        free(title);
+        return false;
+      }
+    }
+  }
+
+  free(title);
   return true;
 }
 
@@ -79,7 +150,7 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
   if (!g_settings.enabled
       || pid == g_pid
       || g_settings.border_style == BORDER_STYLE_NONE
-      || !app_allowed(&g_settings, pid_name_buffer)) return false;
+      || !app_allowed(&g_settings, pid_name_buffer, wid, pid)) return false;
   if (g_settings.active_only && wid != windows_active_window_id(cid)) return false;
 
   CFArrayRef target_ref = cfarray_of_cfnumbers(&wid,

@@ -27,7 +27,25 @@ static bool token_equals(const char* token, size_t token_length, const char* val
          && strncmp(token, value, token_length) == 0;
 }
 
-static bool parse_list(struct table* list, char* token) {
+static char* trim_whitespace(char* text) {
+  if (!text) return text;
+  while (*text && isspace((unsigned char)*text)) ++text;
+  char* end = text + strlen(text);
+  while (end > text && isspace((unsigned char)*(end - 1))) *--end = '\0';
+  return text;
+}
+
+static void prune_empty_rule(struct table* list,
+                             const char* app,
+                             struct app_rule* rule) {
+  if (!rule || rule->match_all_windows || rule->pattern_count > 0) return;
+  app_rule_free(rule);
+  table_remove(list, (void*)app);
+}
+
+static bool parse_app_rules(struct table* list,
+                            char* token,
+                            const char* list_name) {
   if (!list->buckets || list->capacity <= 0 || !list->hash || !list->cmp) {
     return false;
   }
@@ -36,16 +54,52 @@ static bool parse_list(struct table* list, char* token) {
   char copy[SETTINGS_MAX_TOKEN_LENGTH + 1];
   memcpy(copy, token, token_len + 1);
 
-  char* name;
+  char* entry;
   char* cursor = copy;
   bool entry_found = false;
 
+  settings_free_filter_values(list);
   table_clear(list);
-  while((name = strsep(&cursor, ","))) {
-    if (strlen(name) > 0) {
-      _table_add(list, name, strlen(name) + 1, (void*)true);
-      entry_found = true;
+  while ((entry = strsep(&cursor, ","))) {
+    char* trimmed = trim_whitespace(entry);
+    if (!trimmed || strlen(trimmed) == 0) continue;
+
+    char* app = trimmed;
+    char* regex = strchr(trimmed, ':');
+    if (regex) {
+      *regex = '\0';
+      regex = trim_whitespace(regex + 1);
     }
+    app = trim_whitespace(app);
+    if (!app || strlen(app) == 0) continue;
+
+    struct app_rule* rule = table_find(list, app);
+    if (!rule) {
+      rule = app_rule_create();
+      if (!rule) {
+        printf("[!] Borders: Out of memory while parsing %s entry '%s'\n",
+               list_name,
+               app);
+        continue;
+      }
+      _table_add(list, app, strlen(app) + 1, rule);
+    }
+
+    if (!regex || strlen(regex) == 0) {
+      rule->match_all_windows = true;
+      entry_found = true;
+      continue;
+    }
+
+    if (!app_rule_add_pattern(rule, regex)) {
+      printf("[?] Borders: Invalid %s regex '%s' for '%s'\n",
+             list_name,
+             regex,
+             app);
+      prune_empty_rule(list, app, rule);
+      continue;
+    }
+    entry_found = true;
   }
   return entry_found;
 }
@@ -443,16 +497,18 @@ uint32_t parse_settings(struct settings* settings, int count, char** arguments) 
     }
     else if (str_starts_with(arguments[i], blacklist)) {
       settings_take_filter_ownership(settings);
-      settings->blacklist_enabled = parse_list(&settings->blacklist,
-                                               arguments[i]
-                                               + strlen(blacklist));
+      settings->blacklist_enabled = parse_app_rules(&settings->blacklist,
+                                                  arguments[i]
+                                                  + strlen(blacklist),
+                                                  "blacklist");
       update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
     }
     else if (str_starts_with(arguments[i], whitelist)) {
       settings_take_filter_ownership(settings);
-      settings->whitelist_enabled = parse_list(&settings->whitelist,
-                                               arguments[i]
-                                               + strlen(whitelist));
+      settings->whitelist_enabled = parse_app_rules(&settings->whitelist,
+                                                  arguments[i]
+                                                  + strlen(whitelist),
+                                                  "whitelist");
       update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
     }
     else if (str_starts_with(arguments[i], "width=")) {
