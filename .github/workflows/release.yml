@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build universal binary
+        run: |
+          make clean
+          make CFLAGS="-std=c99 -O3 -g -arch arm64 -arch x86_64"
+
+      - name: Verify
+        run: |
+          ./bin/borders --version
+          make test
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          asset="borders-${version}-macos.gz"
+          gzip -c bin/borders > "${asset}"
+          shasum -a 256 "${asset}" > checksums.txt
+          cat checksums.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "${GITHUB_REF_NAME}" \
+            "borders-${version}-macos.gz" checksums.txt \
+            --verify-tag \
+            --title "borders ${version}" \
+            --notes "Universal binary for Apple Silicon and Intel Macs. Install with: brew install wiggly-sheets/homebrew-tap/borders"

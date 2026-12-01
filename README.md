@@ -1,57 +1,63 @@
-# JankyBorders
+<div align="center">
 
-<img align="right" width="50%" src="images/screenshot.png" alt="Screenshot">
+  <h1>JankyBorders</h1>
 
-*JankyBorders* is a lightweight tool designed to add colored borders to
-user windows on macOS 14.0+. It enhances the user experience by visually
-highlighting the currently focused window without relying on the accessibility
-API, thereby being faster than comparable tools.
+  <p><b>Window borders for macOS that keep up with your windows.</b></p>
 
-## Usage
-### Install
-The binary can be made available by installing it through Homebrew:
-```bash
-brew tap FelixKratz/formulae
-brew install borders
-```
+  <p>
+    Double outlines, gradients, glow, focus animations, blurred backgrounds,<br/>
+    shimmer, yabai state colors, and inside-window borders.<br/>
+    No accessibility API. Built on the window server.
+  </p>
 
-For a comprehensive overview of all available options and commands, consult the
-man page: `man borders`. A rendered version of the man page is available in the
-[Wiki](https://github.com/FelixKratz/JankyBorders/wiki/Man-Page).
+<p>
+  <a href="https://github.com/wiggly-sheets/JankyBorders/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/wiggly-sheets/JankyBorders/ci.yml?branch=main&label=build" alt="Build status" /></a>
+  <a href="https://github.com/wiggly-sheets/JankyBorders/blob/main/LICENSE"><img src="https://img.shields.io/github/license/wiggly-sheets/JankyBorders?color=blue" alt="License: GPL-3.0" /></a>
+  <a href="https://github.com/wiggly-sheets/JankyBorders/releases/latest"><img src="https://img.shields.io/github/v/release/wiggly-sheets/JankyBorders?label=latest&color=red" alt="Latest release" /></a>
+  <a href="https://github.com/wiggly-sheets/JankyBorders/releases"><img src="https://img.shields.io/github/downloads/wiggly-sheets/JankyBorders/total?label=downloads&color=orange" alt="Total downloads" /></a>
+  <a href="https://github.com/wiggly-sheets/JankyBorders/stargazers"><img src="https://img.shields.io/github/stars/wiggly-sheets/JankyBorders?color=yellow" alt="GitHub stars" /></a>
+</p>
 
-### Bootstrap with yabai
-For example, if you are using `yabai`, you could add:
-```bash
-borders active_color=0xffe1e3e4 inactive_color=0xff494d64 width=5.0 &
-```
-to the very end of your `yabairc`. This will start the borders with the
-specified options along with yabai.
+  <p>
+    <a href="https://github.com/wiggly-sheets/JankyBorders/releases/latest"><b>Download</b></a>
+    &nbsp;·&nbsp;
+    <a href="#installation">Install guide</a>
+    &nbsp;·&nbsp;
+    <a href="#build-from-source">Build from source</a>
+    &nbsp;·&nbsp;
+    <a href="#features">Features</a>
+  </p>
 
-### Bootstrap with AeroSpace
-You could add:
-```toml
-after-startup-command = [
-  'exec-and-forget borders active_color=0xffe1e3e4 inactive_color=0xff494d64 width=5.0'
-]
-```
-to you `aerospace.toml`. This will start borders with the specified options
-along with AeroSpace.
+  <img src="images/screenshot.png" width="720" alt="JankyBorders drawing borders around tiled windows" />
 
-### Bootstrap with brew
-If you want to run this as a separate service, you could use:
-```bash
-brew services start borders
-```
+</div>
 
-### Configuring the appearance
-You can either configure the appearance directly when starting the borders
-process (as shown in "Bootstrap with yabai") or use a configuration file.
-The appearance can be adapted at any point in time.
+---
 
-#### Drawing double borders
+JankyBorders draws a colored outline around the focused window, and optionally around every other window, by talking to the macOS window server directly. It does not use the accessibility API, so it stays out of the way of the window manager and costs almost nothing when nothing moves.
 
-Use `double(outer,inner)` for focused and unfocused colors, and for the two
-border widths:
+> [!NOTE]
+> This is the wiggly-sheets fork of [FelixKratz/JankyBorders](https://github.com/FelixKratz/JankyBorders). It keeps the upstream configuration syntax and adds the features described below. Version 2.0.0 is the first release of this fork.
+
+Every border setting can be changed at runtime by running `borders` again with new arguments. A running instance picks up the new values; nothing restarts and no window is recreated unless the option requires it.
+
+---
+
+## Features
+
+### Borders
+
+- Solid `0xAARRGGBB` colors with independent active and inactive colors
+- `style=round` (follows the detected window radius), `style=uniform` (fixed radius), `style=square`, or `style=none`
+- `position=inside` draws within the window bounds, so maximized and edge-to-edge windows keep a visible border
+- `active_only=on` borders only the focused window and saves backing surfaces
+- `toggle=on` hides every border without losing the current colors or widths
+- `apply-to=<window-id>` changes one window at a time from a script
+- Adaptive corners: a detected radius of `0` or `1` stays perfectly square across both layers
+
+### Double borders
+
+Draw two independent outlines with `double(outer,inner)`:
 
 ```bash
 borders \
@@ -61,178 +67,127 @@ borders \
   double_gap=1.0
 ```
 
-The first value configures the outer border and the second configures the inner
-border. `double_gap` adds transparent space between them and defaults to `0`.
-A scalar `width` gives both layers the same width; when a color is not a
-`double(...)`, only the first width is used. Each item inside `double(...)` is
-an independent color style and accepts a solid color, `glow(...)`,
-`gradient(...)`, or `glow(gradient(...))`. Wrap each layer separately; forms
-such as `glow(double(...))` are not used.
+`double_gap` leaves transparent space between the layers. Each layer accepts any color style. `pulse` scales both layers together and keeps the gap; `ramp` runs each glow layer independently.
 
-Double borders support the existing `style`, `order`, `hidpi`, per-window
-`apply-to`, background/blur, and all focus-animation options. During `pulse`,
-both layers scale together while preserving the configured gap. During `ramp`,
-each layer configured with glow ramps independently.
+### Gradients and glow
 
-### Edge colors
+- `gradient(top_left=...,top_right=...,bottom_left=...,bottom_right=...)` blends colors across the border
+- `glow(color)` adds an outer glow
+- `multi(left=...,top=...,right=...,bottom=...)` colors every edge separately
+- `glow(gradient(...))` combines the two
 
-Use `multi(...)` to color each border edge independently. All four edge colors
-are required; corners use the color of their adjacent vertical edge.
+### Focus animations
 
 ```bash
-borders 'active_color=multi(left=0xffff2d55,top=0xffffcc00,right=0xff64d2ff,bottom=0xff30d158)'
+borders animation=fade,slide animation_duration=0.35 animation_easing=ease_out_expo
 ```
 
-`multi(...)` currently accepts solid `0xAARRGGBB` colors and cannot be nested
-inside `double(...)`.
+- `fade` fades the new border in
+- `ramp` grows the glow from zero to full
+- `slide` moves the border from the previously focused window
+- `pulse` briefly expands the border, more for thin borders than thick ones
+- `inactive_animation=` animates a window as it loses focus
 
-### Inside-window borders
+Modes are comma-separated and run together. `animation_duration` accepts 0.01 to 60 seconds (default 0.25). `animation_easing` applies to slide: `linear`, `ease_in_expo`, `ease_out_expo`, `ease_in_out_expo`. Focus changes made while the primary mouse button is held skip the animation.
 
-Use `position=inside` to draw a border within window bounds. This is useful
-for maximized or edge-to-edge windows. Inside borders always render above the
-application, so `position=inside` overrides `order=below`. Use
-`position=outside` (default) to restore configured `order` behavior.
+### Background fill and blur
 
-### Toggle borders
+```bash
+borders background_color=0x80000000 blur_radius=20
+```
 
-Run `borders toggle=on` to hide all borders; run same command again to restore
-them with current appearance settings. This avoids changing and later restoring
-`width`, colors, or other configuration.
+- Fill and blur can apply to all windows or only to active or inactive ones
+- `background_host=auto|border|companion` chooses which overlay window owns them
+- `inactive_foreground=on` moves the inactive fill and blur above inactive windows, which dims them
+- Blur uses a private macOS API and is capped at 50 points; `0` disables it
+- Hidden and minimized targets release their companion layers after a grace period
 
 ### Shimmer
-
-Animate active-border colors with a native replacement for janky-shimmer:
 
 ```bash
 borders shimmer=0xffff0000,0xffffff00,0xff00ff00 shimmer_duration=3 shimmer_fps=30
 ```
 
-`inactive_shimmer=` accepts a separate inactive palette. It is optional, so
-inactive borders remain static unless configured. Palettes contain 2-16 solid
-`0xAARRGGBB` colors; `shimmer_duration` is the seconds between adjacent
-colors (default 3 seconds, range 1/120-3600) and `shimmer_fps` is the redraw
-rate (default 30, range 0.1-120).
-
-Use `inactive_animation=fade,ramp,pulse` for an independent animation when a
-window loses focus.
+A native replacement for janky-shimmer. `inactive_shimmer=` takes its own palette. Palettes hold 2 to 16 solid colors. `shimmer_duration` is the time between adjacent colors (default 3, range 1/120 to 3600 seconds) and `shimmer_fps` is the redraw rate (default 30, range 0.1 to 120).
 
 ### yabai state colors
-
-Configure colors for yabai state, then update individual windows from yabai
-signals or any script:
 
 ```bash
 borders stack_color=0xffff00ff floating_color=0xffff9500 bsp_color=0xff00d4ff
 borders apply-to="$YABAI_WINDOW_ID" state=stack
 ```
 
-States are `stack`, `floating`, `bsp`, and `none`. State colors override normal
-and shimmer colors for that window. This signal bridge avoids polling yabai.
+States are `stack`, `floating`, `bsp`, and `none`. State colors override normal and shimmer colors for that window, so a yabai signal is enough: no polling.
 
-### Active-only mode
+### Rendering
 
-Use `active_only=on` to keep a border only for focused window. This reduces
-backing-surface use; `inactive_color` has no visible effect. Default: `off`.
+- `renderer=layer` (default) draws through CoreAnimation and needs no backing store
+- `renderer=cg` falls back to CoreGraphics, and is used automatically where layer rendering is unavailable
+- Mission Control and Exposé hide borders instead of letting them fly around with the thumbnails
+- Coalesced focus and Space timers keep rapid Space switching cheap
+- `hidpi=on` renders at native Retina resolution
+- `ax_focus=on` resolves focus through the accessibility API when another tool rewrites window properties
 
-Use `style=none` to disable borders without changing colors or widths.
+---
 
-Use `inactive_foreground=on inactive_background_color=0x80000000` to dim
-inactive windows. `inactive_blur_radius` can add a foreground blur.
+## Installation
 
-With adaptive `style=round`, windows reporting a corner radius of `0` or `1`
-keep completely square corners across both layers. Double borders on normally
-rounded windows remain concentric with the detected window radius.
-
-#### Animating focus changes
-Focus animations are disabled by default. Enable one or more modes with a
-comma-separated `animation=` value:
+### Install with Homebrew
 
 ```bash
-borders animation=fade,slide animation_duration=0.35 animation_easing=ease_out_expo
+brew install wiggly-sheets/homebrew-tap/borders
 ```
 
-The available modes are:
+This taps the repository and installs the latest release in one step. Homebrew checks the download against the published SHA-256 for you.
 
-- `fade` fades in the newly focused border.
-- `ramp` grows its glow from zero to full and therefore requires an active
-  color configured with `glow(...)`.
-- `slide` moves the active border from the previously focused window to the
-  newly focused window.
-- `pulse` temporarily expands the active border. The expansion is strongest
-  for thin borders and progressively gentler as the configured width grows.
-- `none` disables focus animations and should be used by itself.
+### Install manually
 
-Comma-separated modes run simultaneously and share `animation_duration`,
-which accepts `0.01` through `60` seconds and defaults to `0.25`. The old
-border immediately switches to its inactive color; only the newly focused
-border animates. Focus changes while the primary mouse button is held are also
-applied without animation.
-
-Slide supports `animation_easing=linear`, `ease_in_expo`, `ease_out_expo`, or
-`ease_in_out_expo`. Easing affects only slide; the other modes keep their
-linear timing. For example, a glow ramp combined with pulse can be configured
-as:
+1. Download `borders-2.0.0-macos.gz` from the [latest release](https://github.com/wiggly-sheets/JankyBorders/releases/latest).
+2. Verify it against `checksums.txt` from the same release:
 
 ```bash
-borders 'active_color=glow(0xffe2e2e3)' animation=ramp,pulse
+shasum -a 256 -c checksums.txt
 ```
 
-#### Adding a window background and blur
-
-With `order=above`, background fill and blur use a companion layer below each
-application window so the border can remain above the application:
+3. Unpack and install:
 
 ```bash
-borders order=above background_color=0x80000000 blur_radius=20
+gunzip borders-2.0.0-macos.gz
+chmod +x borders-2.0.0-macos
+sudo mv borders-2.0.0-macos /usr/local/bin/borders
 ```
 
-The same options work with `order=below`; in that mode, fill and blur share the
-border window to avoid creating a second overlay. Blur is disabled by default,
-accepts values from `0` through `50`, and uses a private macOS API that may
-affect performance.
+The release binary is universal: one file runs on Apple Silicon and Intel Macs.
 
-The `background_host` option controls which window owns the fill and blur:
+> [!TIP]
+> A binary downloaded through a browser carries the quarantine flag. If macOS refuses to run it, clear the flag with `xattr -d com.apple.quarantine /usr/local/bin/borders`. Homebrew installs never need this.
 
-- `auto` (default) uses the border window with `order=below` and a target-sized
-  companion window with `order=above`.
-- `border` uses the original single-window implementation with either order.
-  With `order=above`, the fill and blur are composited above the application.
-- `companion` uses a target-sized companion window with either order. This keeps
-  blur inside the application bounds, including with `order=below`.
+### Start it with your window manager
+
+For yabai, add a line to `~/.yabairc`:
 
 ```bash
-# Original one-window behavior with an above-order border
-borders order=above background_host=border blur_radius=20
-
-# Boundary-constrained blur with a below-order border
-borders order=below background_host=companion blur_radius=20
+borders active_color=0xffe1e3e4 inactive_color=0xff494d64 width=5.0 &
 ```
 
-Focused and unfocused windows can override both defaults independently. For
-example, this only adds fill and blur to inactive windows:
+For AeroSpace, add to `aerospace.toml`:
+
+```toml
+after-startup-command = [
+  'exec-and-forget borders active_color=0xffe1e3e4 inactive_color=0xff494d64 width=5.0'
+]
+```
+
+Or run it as a background service:
 
 ```bash
-borders order=above \
-  inactive_background_color=0x80000000 \
-  inactive_blur_radius=20
+brew services start borders
 ```
 
-The available overrides are `active_background_color`,
-`inactive_background_color`, `active_blur_radius`, and
-`inactive_blur_radius`. Windows without an override continue to use
-`background_color` and `blur_radius`. Companion backgrounds are ordered out
-immediately when their target is hidden, minimized, or on a non-visible Space.
-Their backing resources are released after a ten-second grace period, unless
-the target becomes visible again first.
+### Use a configuration file
 
-#### Using a configuration file (Optional)
-If the primary `borders` process is started without any arguments (or launched
-as a service by brew), it will search for a file at
-`~/.config/borders/bordersrc` and read it with `/bin/sh` on launch if found.
-The file does not need executable permissions.
+Start `borders` with no arguments and it reads `~/.config/borders/bordersrc` with `/bin/sh`. The file does not need to be executable.
 
-An example configuration file could look like this:
-`~/.config/borders/bordersrc`
 ```bash
 #!/bin/sh
 
@@ -247,11 +202,87 @@ borders \
 	animation_easing=ease_out_expo
 ```
 
-#### Updating the border properties during runtime
-If a `borders` process is already running, invoking a new `borders` instance
-with any combination of the available options will update the properties of
-the already running instance.
+### Change settings at runtime
+
+Run `borders` again with any option and the running instance adopts it:
+
+```bash
+borders active_color=0xffff2d55 width=4.0
+```
+
+---
+
+## Updating
+
+```bash
+brew upgrade borders
+```
+
+For a manual install, download the new archive, replace the binary, and restart the process. A running instance picks up new settings from arguments, but a new build needs a restart.
+
+---
+
+## Build from source
+
+```bash
+git clone https://github.com/wiggly-sheets/JankyBorders.git
+cd JankyBorders
+make
+```
+
+The binary lands at `bin/borders`. Run it from there, or install it:
+
+```bash
+sudo install -m 755 bin/borders /usr/local/bin/borders
+```
+
+Other targets:
+
+```bash
+make debug    # -O0 build with DEBUG defined
+make check    # compile with -Wall -Wextra, syntax only
+make test     # build and run the test suite
+make asan     # run the test suite under ASan and UBSan
+make clean
+```
+
+The release asset is built with both architectures:
+
+```bash
+make CFLAGS="-std=c99 -O3 -g -arch arm64 -arch x86_64"
+```
+
+---
+
+## Requirements
+
+- macOS 14.0 (Sonoma) or later
+- Xcode command line tools to build from source
+- No accessibility permission for normal operation; `ax_focus=on` uses one when granted
+- yabai or AeroSpace are optional; JankyBorders works without either
+
+---
 
 ## Documentation
-Local documentation is available as `man borders` and as a rendered version in
-the [Wiki](https://github.com/FelixKratz/JankyBorders/wiki/Man-Page).
+
+- `man borders` after installing the man page, or read [docs/borders.1.scd](docs/borders.1.scd) in this repository
+- [all-options-reference.md](all-options-reference.md) documents every option, including ones the man page does not cover yet
+- `borders --version` and `borders --help` print version information and a pointer to the man page
+
+---
+
+## License
+
+JankyBorders is released under the [GNU General Public License v3.0](LICENSE), the same license as upstream.
+
+---
+
+## Support
+
+Upstream JankyBorders is written and maintained by [Felix Kratz](https://github.com/FelixKratz). If this fork is useful, consider supporting the original project through [felixkratz.com](https://felixkratz.com).
+
+<div align="center">
+
+<a href="https://github.com/wiggly-sheets/JankyBorders"><img src="https://img.shields.io/badge/GitHub-wiggly--sheets-181717?style=flat&logo=github&logoColor=white" alt="GitHub" /></a>
+
+</div>
