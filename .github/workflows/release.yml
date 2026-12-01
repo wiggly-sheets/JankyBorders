@@ -19,22 +19,26 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Build universal binary
+      - name: Build per-architecture binaries
         run: |
-          make clean
-          make CFLAGS="-std=c99 -O3 -g -arch arm64 -arch x86_64"
+          for arch in arm64 x86_64; do
+            make clean
+            make CFLAGS="-std=c99 -O3 -g -arch ${arch}"
+            ./bin/borders --version
+          done
 
       - name: Verify
-        run: |
-          ./bin/borders --version
-          make test
+        run: make test
 
       - name: Package
         run: |
           version="${GITHUB_REF_NAME#v}"
-          asset="borders-${version}-macos.gz"
-          gzip -c bin/borders > "${asset}"
-          shasum -a 256 "${asset}" > checksums.txt
+          for arch in arm64 x86_64; do
+            make clean
+            make CFLAGS="-std=c99 -O3 -g -arch ${arch}"
+            gzip -c bin/borders > "borders-${version}-${arch}-macos.gz"
+          done
+          shasum -a 256 borders-*-macos.gz > checksums.txt
           cat checksums.txt
 
       - name: Publish release
@@ -43,7 +47,9 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           gh release create "${GITHUB_REF_NAME}" \
-            "borders-${version}-macos.gz" checksums.txt \
+            "borders-${version}-arm64-macos.gz" \
+            "borders-${version}-x86_64-macos.gz" \
+            checksums.txt \
             --verify-tag \
             --title "borders ${version}" \
-            --notes "Universal binary for Apple Silicon and Intel Macs. Install with: brew install wiggly-sheets/homebrew-tap/borders"
+            --notes "Separate Apple Silicon and Intel builds. Install with: brew install wiggly-sheets/homebrew-tap/borders"

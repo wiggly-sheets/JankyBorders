@@ -142,22 +142,20 @@ This taps the repository and installs the latest release in one step. Homebrew c
 
 ### Install manually
 
-1. Download `borders-2.0.0-macos.gz` from the [latest release](https://github.com/wiggly-sheets/JankyBorders/releases/latest).
+1. Download the build for your Mac from the [latest release](https://github.com/wiggly-sheets/JankyBorders/releases/latest): `borders-2.0.0-arm64-macos.gz` for Apple Silicon, `borders-2.0.0-x86_64-macos.gz` for Intel.
 2. Verify it against `checksums.txt` from the same release:
 
 ```bash
 shasum -a 256 -c checksums.txt
 ```
 
-3. Unpack and install:
+3. Unpack and install (the arm64 build is shown; use the x86_64 one on Intel):
 
 ```bash
-gunzip borders-2.0.0-macos.gz
-chmod +x borders-2.0.0-macos
-sudo mv borders-2.0.0-macos /usr/local/bin/borders
+gunzip borders-2.0.0-arm64-macos.gz
+chmod +x borders-2.0.0-arm64-macos
+sudo mv borders-2.0.0-arm64-macos /usr/local/bin/borders
 ```
-
-The release binary is universal: one file runs on Apple Silicon and Intel Macs.
 
 > [!TIP]
 > A binary downloaded through a browser carries the quarantine flag. If macOS refuses to run it, clear the flag with `xattr -d com.apple.quarantine /usr/local/bin/borders`. Homebrew installs never need this.
