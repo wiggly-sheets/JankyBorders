@@ -80,11 +80,14 @@ static bool app_allowed(struct settings* settings,
                         uint32_t wid,
                         pid_t pid) {
   char* title = NULL;
+  // Title rules are inert without accessibility permission: dropping every
+  // border because the title cannot be read would be worse than not filtering.
+  bool title_access = ax_check_trust(true);
 
   if (settings->whitelist_enabled) {
     struct app_rule* rule = table_find(&settings->whitelist, app_name);
     if (!rule) return false;
-    if (!rule->match_all_windows) {
+    if (!rule->match_all_windows && title_access) {
       title = window_copy_title(wid, pid);
       if (!app_rule_matches(rule, title)) {
         free(title);
@@ -100,10 +103,12 @@ static bool app_allowed(struct settings* settings,
         free(title);
         return false;
       }
-      if (!title) title = window_copy_title(wid, pid);
-      if (app_rule_matches(rule, title)) {
-        free(title);
-        return false;
+      if (title_access) {
+        if (!title) title = window_copy_title(wid, pid);
+        if (app_rule_matches(rule, title)) {
+          free(title);
+          return false;
+        }
       }
     }
   }
