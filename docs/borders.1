@@ -238,7 +238,8 @@ different titles.\& For example,
 blacklist="Safari,kitty:\(haScratch$,kitty:\(haTerminus$" excludes all Safari
 windows and kitty windows whose titles match either expression.\& Window
 titles are read through the accessibility API and are only looked up when
-a rule carries a regex.\&
+a rule carries a regex.\& Without accessibility permission the title rules
+are ignored and only application\-level matching applies.\&
 .PP
 .RE
 \fBwhitelist=<application_list>\fR

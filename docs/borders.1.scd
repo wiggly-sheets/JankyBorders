@@ -172,7 +172,8 @@ API, thereby being faster than comparable tools.
 	blacklist="Safari,kitty:^Scratch$,kitty:^Terminus$" excludes all Safari
 	windows and kitty windows whose titles match either expression. Window
 	titles are read through the accessibility API and are only looked up when
-	a rule carries a regex.
+	a rule carries a regex. Without accessibility permission the title rules
+	are ignored and only application-level matching applies.
 
 *whitelist=<application_list>*
 	Once this list is populated, only windows that match at least one rule are
