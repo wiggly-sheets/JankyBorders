@@ -36,7 +36,9 @@ jobs:
           for arch in arm64 x86_64; do
             make clean
             make CFLAGS="-std=c99 -O3 -g -arch ${arch}"
-            gzip -c bin/borders > "borders-${version}-${arch}-macos.gz"
+            # -n keeps the archive nameless. gunzip -N (Homebrew) would otherwise
+            # restore the stored name "borders" and the .gz filename would be lost.
+            gzip -n -c bin/borders > "borders-${version}-${arch}-macos.gz"
           done
           shasum -a 256 borders-*-macos.gz > checksums.txt
           cat checksums.txt
