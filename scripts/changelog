@@ -1,0 +1,60 @@
+#!/bin/bash
+# Print a Markdown changelog for a tag, grouped by conventional commit type.
+# Usage: scripts/changelog [tag] [repository-url]
+set -euo pipefail
+
+tag="${1:-$(git describe --tags --abbrev=0)}"
+repo_url="${2:-$(git remote get-url origin 2>/dev/null | sed -e 's/^git@[^:]*:/https:\/\//' -e 's/\.git$//')}"
+
+if prev="$(git describe --tags --abbrev=0 "${tag}^" 2>/dev/null)"; then
+  range="${prev}..${tag}"
+else
+  prev=""
+  range="${tag}"
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+: > "${tmp}/breaking"
+: > "${tmp}/features"
+: > "${tmp}/fixes"
+: > "${tmp}/performance"
+: > "${tmp}/other"
+
+while IFS=$'\t' read -r hash subject; do
+  case "${subject}" in
+    release:*|release\(*) continue ;;
+    *!:*) file="${tmp}/breaking" ;;
+    feat:*|feat\(*) file="${tmp}/features" ;;
+    fix:*|fix\(*) file="${tmp}/fixes" ;;
+    perf:*|perf\(*) file="${tmp}/performance" ;;
+    *) file="${tmp}/other" ;;
+  esac
+  if [ -n "${repo_url}" ]; then
+    printf -- '- %s ([%s](%s/commit/%s))\n' "${subject}" "${hash}" "${repo_url}" "${hash}" >> "${file}"
+  else
+    printf -- '- %s (`%s`)\n' "${subject}" "${hash}" >> "${file}"
+  fi
+done < <(git log --no-merges --format='%h%x09%s' "${range}")
+
+section() {
+  [ -s "${2}" ] || return 0
+  printf '## %s\n' "${1}"
+  cat "${2}"
+  printf '\n'
+}
+section 'Breaking changes' "${tmp}/breaking"
+section 'Features' "${tmp}/features"
+section 'Fixes' "${tmp}/fixes"
+section 'Performance' "${tmp}/performance"
+section 'Other' "${tmp}/other"
+
+if [ ! -s "${tmp}/breaking" ] && [ ! -s "${tmp}/features" ] \
+   && [ ! -s "${tmp}/fixes" ] && [ ! -s "${tmp}/performance" ] \
+   && [ ! -s "${tmp}/other" ]; then
+  printf -- '- No changes recorded.\n\n'
+fi
+
+if [ -n "${prev}" ] && [ -n "${repo_url}" ]; then
+  printf '**Full Changelog**: %s/compare/%s...%s\n' "${repo_url}" "${prev}" "${tag}"
+fi

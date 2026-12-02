@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The changelog compares against the previous tag, so it needs tags and history.
+          fetch-depth: 0
 
       - name: Build per-architecture binaries
         run: |
@@ -43,6 +46,16 @@ jobs:
           shasum -a 256 borders-*-macos.gz > checksums.txt
           cat checksums.txt
 
+      - name: Generate changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            printf '# borders %s\n\n' "${version}"
+            ./scripts/changelog "${GITHUB_REF_NAME}"
+            printf '\n---\n\nSeparate Apple Silicon and Intel builds. Install with: brew install wiggly-sheets/homebrew-tap/borders\n'
+          } > CHANGELOG.md
+          cat CHANGELOG.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -54,4 +67,4 @@ jobs:
             checksums.txt \
             --verify-tag \
             --title "borders ${version}" \
-            --notes "Separate Apple Silicon and Intel builds. Install with: brew install wiggly-sheets/homebrew-tap/borders"
+            --notes-file CHANGELOG.md
