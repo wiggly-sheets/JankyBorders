@@ -504,7 +504,16 @@ static bool app_allowed(struct settings* settings,
 }
 
 static uint32_t windows_active_window_id(int cid) {
-  return g_settings.ax_focus ? ax_get_front_window(cid) : get_front_window(cid);
+  static bool warned = false;
+  // A launch agent has no Accessibility grant until the user adds it, and
+  // ax_get_front_window() exits on that. Fall back instead of dying.
+  if (g_settings.ax_focus && ax_check_trust(true)) return ax_get_front_window(cid);
+  if (g_settings.ax_focus && !warned) {
+    warned = true;
+    fprintf(stderr, "[!] Borders: ax_focus needs Accessibility permission; "
+                    "using the window server front window.\n");
+  }
+  return get_front_window(cid);
 }
 
 static void windows_remove_all_except(struct table* windows, uint32_t wid) {

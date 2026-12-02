@@ -20,7 +20,7 @@
 
 #define MAJOR 2
 #define MINOR 1
-#define PATCH 2
+#define PATCH 3
 
 // Resolved via dlsym because of availability
 CFArrayRef (* JBSLSWindowIteratorGetCornerRadii)(CFTypeRef) = NULL;
