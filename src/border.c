@@ -994,6 +994,9 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
 }
 
 static bool border_nine_slice_style(struct border* border, struct settings* settings, struct nine_slice* ns) {
+  // Adaptive colors are resolved per edge in the CG path.
+  if (border->focused
+      && adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
   if (settings->show_background) return false;
   if (settings->border_style != BORDER_STYLE_ROUND
       && settings->border_style != BORDER_STYLE_ROUND_UNIFORM) return false;
@@ -1231,6 +1234,12 @@ void border_update_internal(struct border* border, struct settings* settings) {
 
   uint64_t tags = window_tags(cid, border->target_wid);
   border->sticky = tags & WINDOW_TAG_STICKY;
+  if (border->hidden_single_window
+      && settings->hide_single_window
+      && !settings->active_only) {
+    border_hide(border);
+    return;
+  }
   if (!border->sticky && !is_space_visible(cid, border->sid)) {
     border_release_backing_store(border);
     border_hide(border);
@@ -1350,7 +1359,8 @@ void border_update_internal(struct border* border, struct settings* settings) {
   SLSTransactionSetWindowSubLevel(transaction, border->wid, sub_level);
   SLSTransactionOrderWindow(transaction,
                             border->wid,
-                            border_effective_order(settings),
+                            border->auto_inset_edges ? BORDER_ORDER_ABOVE
+                                                     : border_effective_order(settings),
                             border->target_wid      );
 
   bool update_background_placement = border_should_update_background_placement(
