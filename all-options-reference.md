@@ -222,9 +222,10 @@ borders position=auto
 ### `hide_single_window`
 
 `hide_single_window=on` hides every border on a Space that has only one tracked
-window. When a second window appears on that Space, the borders come back. It is
-ignored while `active_only=on`, because that mode already removes all other
-borders. Sticky windows are excluded from the count.
+window. When a second window appears on that Space, the borders come back. It
+also works with `active_only=on`: the focused border is hidden on a one-window
+Space, and on a multi-window Space `active_only` decides whether one border or
+all borders show. Sticky windows are excluded from the count.
 
 ```bash
 borders hide_single_window=on

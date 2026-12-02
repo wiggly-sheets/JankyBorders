@@ -141,8 +141,10 @@ API, thereby being faster than comparable tools.
 
 *hide_single_window=<boolean>*
 	If set to _on_, borders are hidden on a Space that has only one window, and
-	appear when a second window arrives. _off_ is default. Has no effect with
-	_active_only_ enabled.
+	appear when a second window arrives. _off_ is default. It also works with
+	_active_only_: the focused border is hidden on a one-window Space, and on a
+	multi-window Space _active_only_ decides whether one border or all borders
+	show.
 
 *toggle=on*
 	Toggles all borders without changing their appearance settings. Repeat the

@@ -194,7 +194,9 @@ border.\& Requires Screen Recording permission and is ignored for
 .RS 4
 If set to \fIon\fR, borders are hidden on a Space that has only one window, and
 appear when a second window arrives.\& \fIoff\fR is default.\& Has no effect
-with \fIactive_only\fR enabled.\&
+It also works with \fIactive_only\fR: the focused border is hidden on a
+one\-window Space, and on a multi\-window Space \fIactive_only\fR decides
+whether one border or all borders show.\&
 .PP
 .RE
 \fBtoggle=on\fR

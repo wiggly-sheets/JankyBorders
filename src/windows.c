@@ -1112,6 +1112,7 @@ void windows_draw_borders_on_current_spaces(struct table* windows) {
   int cid = SLSMainConnectionID();
   if (g_settings.active_only) {
     windows_determine_and_focus_active_window(windows);
+    windows_apply_single_window_rule(windows);
     return;
   }
 
@@ -1210,8 +1211,47 @@ void windows_cleanup_orphaned_borders(struct table* windows) {
   }
 }
 
+// Active-only keeps a border for the focused window alone, so the border table
+// cannot tell how many windows share its Space. Ask SkyLight instead.
+static int windows_space_window_count(int cid, uint64_t sid) {
+  CFArrayRef space_list = cfarray_of_cfnumbers(&sid,
+                                               sizeof(sid),
+                                               1,
+                                               kCFNumberSInt64Type);
+  if (!space_list) return 0;
+  uint64_t set_tags = 1;
+  uint64_t clear_tags = 0;
+  CFArrayRef windows_ref = SLSCopyWindowsWithOptionsAndTags(cid,
+                                                            0,
+                                                            space_list,
+                                                            0x2,
+                                                            &set_tags,
+                                                            &clear_tags);
+  CFRelease(space_list);
+  if (!windows_ref) return 0;
+  CFTypeRef query = SLSWindowQueryWindows(cid, windows_ref, 0x0);
+  CFRelease(windows_ref);
+  if (!query) return 0;
+  CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+  CFRelease(query);
+  if (!iterator) return 0;
+
+  int count = 0;
+  while (SLSWindowIteratorAdvance(iterator)) {
+    if (!window_suitable(iterator)) continue;
+    uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
+    if (window_tags(cid, wid) & WINDOW_TAG_STICKY) continue;
+    ++count;
+  }
+  CFRelease(iterator);
+  return count;
+}
+
 static bool windows_space_has_single_window(struct table* windows,
                                              struct border* target) {
+  if (g_settings.active_only) {
+    return windows_space_window_count(SLSMainConnectionID(), target->sid) <= 1;
+  }
   int count = 0;
   for (int i = 0; i < windows->capacity; ++i) {
     struct bucket* bucket = windows->buckets[i];
@@ -1228,9 +1268,20 @@ static bool windows_space_has_single_window(struct table* windows,
 
 // Borders are only helpful when a Space has more than one window to compare.
 void windows_apply_single_window_rule(struct table* windows) {
-  if (!windows || !g_settings.hide_single_window || g_settings.active_only) {
-    return;
+  if (!windows || !g_settings.hide_single_window) return;
+
+  // A closing window stays in the Space window list for a moment, so the
+  // immediate count can still include it. Recheck once after the close.
+  static bool recheck_scheduled;
+  if (!recheck_scheduled) {
+    recheck_scheduled = true;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+      recheck_scheduled = false;
+      windows_apply_single_window_rule(&g_windows);
+    });
   }
+
   for (int i = 0; i < windows->capacity; ++i) {
     struct bucket* bucket = windows->buckets[i];
     while (bucket) {
@@ -1252,6 +1303,7 @@ void windows_add_existing_windows(struct table* windows) {
   int cid = SLSMainConnectionID();
   if (g_settings.active_only) {
     windows_determine_and_focus_active_window(windows);
+    windows_apply_single_window_rule(windows);
     return;
   }
   uint64_t* space_list = NULL;
