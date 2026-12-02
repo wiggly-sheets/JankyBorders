@@ -540,6 +540,10 @@ uint32_t parse_settings(struct settings* settings, int count, char** arguments) 
       settings->border_position = BORDER_POSITION_INSIDE;
       update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
     }
+    else if (strcmp(arguments[i], "position=auto") == 0) {
+      settings->border_position = BORDER_POSITION_AUTO;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
+    }
     else if (strcmp(arguments[i], "position=outside") == 0) {
       settings->border_position = BORDER_POSITION_OUTSIDE;
       update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
@@ -773,6 +777,26 @@ uint32_t parse_settings(struct settings* settings, int count, char** arguments) 
     else if (strcmp(arguments[i], "ax_focus=off") == 0) {
       settings->ax_focus = false;
       update_mask |= BORDER_UPDATE_MASK_SETTING;
+    }
+    else if (strcmp(arguments[i], "adaptive_color=off") == 0) {
+      settings->adaptive_color = ADAPTIVE_COLOR_MODE_OFF;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
+    }
+    else if (strcmp(arguments[i], "adaptive_color=active") == 0) {
+      settings->adaptive_color = ADAPTIVE_COLOR_MODE_ACTIVE;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
+    }
+    else if (strcmp(arguments[i], "adaptive_color=focus") == 0) {
+      settings->adaptive_color = ADAPTIVE_COLOR_MODE_FOCUS;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
+    }
+    else if (strcmp(arguments[i], "hide_single_window=on") == 0) {
+      settings->hide_single_window = true;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
+    }
+    else if (strcmp(arguments[i], "hide_single_window=off") == 0) {
+      settings->hide_single_window = false;
+      update_mask |= BORDER_UPDATE_MASK_RECREATE_ALL;
     }
     else if (strcmp(arguments[i], "active_only=on") == 0) {
       settings->active_only = true;

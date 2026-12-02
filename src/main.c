@@ -51,6 +51,7 @@ struct mach_server g_mach_server;
                                 .show_background = false,
                                 .border_order = BORDER_ORDER_BELOW,
                                 .ax_focus = false,
+                                .adaptive_color = ADAPTIVE_COLOR_MODE_OFF,
                                 .animation = 0,
                                 .inactive_animation = 0,
                                 .animation_duration = 0.25f,
@@ -61,7 +62,8 @@ struct mach_server g_mach_server;
                                 .blacklist_enabled = false,
                                 .whitelist_enabled = false,
                                 .hide_on_mc = true,
-                                .hide_on_expose = true                    };
+                                .hide_on_expose = true,
+                                .hide_single_window = false                };
 
 static TABLE_HASH_FUNC(hash_windows) {
   return *(uint32_t *) key;

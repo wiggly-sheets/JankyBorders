@@ -1,10 +1,10 @@
 CC = clang
-FILES = src/main.c src/parse.c src/mach.c src/hashtable.c src/events.c src/windows.c src/border.c src/animation.c src/layer.m
+FILES = src/main.c src/parse.c src/mach.c src/hashtable.c src/events.c src/windows.c src/border.c src/animation.c src/layer.m src/adaptive_color.c src/screen_capture.c src/edge_sampler.m
 DEPS = $(wildcard src/*.h src/misc/*.h)
-LIBS = -framework AppKit -framework CoreVideo -framework QuartzCore -F/System/Library/PrivateFrameworks/ -framework SkyLight
+LIBS = -framework AppKit -framework CoreVideo -framework QuartzCore -framework ScreenCaptureKit -F/System/Library/PrivateFrameworks/ -framework SkyLight
 
-CFLAGS ?= -std=c99 -O3 -g
-DEBUG_CFLAGS ?= -std=c99 -O0 -g -DDEBUG
+CFLAGS ?= -std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED
+DEBUG_CFLAGS ?= -std=c99 -O0 -g -DDEBUG -DADAPTIVE_COLOR_ENABLED
 TEST_CFLAGS ?= -std=c99 -O0 -g
 TEST_LDFLAGS ?=
 SANITIZER_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -55,8 +55,8 @@ $(TEST_BIN_DIR)/border-radius: tests/border_radius_test.c | $(TEST_BIN_DIR)
 $(TEST_BIN_DIR)/color-style: tests/color_style_test.c src/hashtable.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
-$(TEST_BIN_DIR)/animation-focus: tests/animation_focus_test.c | $(TEST_BIN_DIR)
-	$(CC) $(TEST_CFLAGS) -ffunction-sections $< $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
+$(TEST_BIN_DIR)/animation-focus: tests/animation_focus_test.c src/hashtable.c | $(TEST_BIN_DIR)
+	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
 $(TEST_BIN_DIR)/animation-tick: tests/animation_tick_test.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $< $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
@@ -91,8 +91,8 @@ $(TEST_BIN_DIR)/config-execution: tests/config_execution_test.c | $(TEST_BIN_DIR
 $(TEST_BIN_DIR)/mach-message: tests/mach_message_test.c src/mach.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) $^ $(TEST_LDFLAGS) $(LIBS) -o $@
 
-$(TEST_BIN_DIR)/renderer-swap: tests/renderer_swap_test.c | $(TEST_BIN_DIR)
-	$(CC) $(TEST_CFLAGS) $< $(TEST_LDFLAGS) $(LIBS) -o $@
+$(TEST_BIN_DIR)/renderer-swap: tests/renderer_swap_test.c src/adaptive_color.c | $(TEST_BIN_DIR)
+	$(CC) $(TEST_CFLAGS) $^ $(TEST_LDFLAGS) $(LIBS) -o $@
 
 bin:
 	mkdir -p $@

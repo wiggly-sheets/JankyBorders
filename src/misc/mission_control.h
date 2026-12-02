@@ -24,6 +24,7 @@ static bool g_mc_backdrop_level_learned = false;
 static uint32_t g_mc_level_candidates[MISSION_CONTROL_EVENT_BURST_COUNT];
 static int g_mc_level_candidate_count = 0;
 static CFAbsoluteTime g_mc_level_candidate_time = 0;
+static CFAbsoluteTime g_mc_last_space_change = 0;
 
 static int mission_control_find_backdrop(uint32_t wid);
 
@@ -200,6 +201,12 @@ void windows_mission_control_window_observed(int cid, uint32_t wid) {
   }
 
   CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+  // A space switch also creates transient tiny WindowManager surfaces. Do
+  // not read that burst as Mission Control; the poll still catches a real
+  // backdrop if one appears.
+  if (now - g_mc_last_space_change <= MISSION_CONTROL_EVENT_BURST_SECONDS) {
+    return;
+  }
   if (now - g_mc_level_candidate_time > MISSION_CONTROL_EVENT_BURST_SECONDS) {
     g_mc_level_candidate_count = 0;
   }
@@ -239,14 +246,37 @@ void windows_mission_control_window_destroyed(int cid, uint32_t wid) {
   }
 }
 
+static void mission_control_refresh_borders(void) {
+  windows_draw_borders_on_current_spaces(&g_windows);
+  windows_determine_and_focus_active_window(&g_windows);
+  // A border hidden here may already have been the focused one, so the focus
+  // path above would leave it ordered out. Reorder without forcing a redraw,
+  // or the retries flash the border on every pass.
+  windows_update_visibility(&g_windows);
+}
+
 static void mission_control_exit() {
   g_mission_control_active = false;
   debug("Mission Control Exit\n");
+  // Windows are often not ordered back in yet when the exit is detected, and
+  // no later event may arrive. Retry the refresh so the focused border appears
+  // without requiring a window switch.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50ull * NSEC_PER_MSEC),
                  dispatch_get_main_queue(), ^{
-    windows_draw_borders_on_current_spaces(&g_windows);
-    windows_determine_and_focus_active_window(&g_windows);
+    mission_control_refresh_borders();
   });
+  for (uint64_t delay_ms = 150; delay_ms <= 650; delay_ms += 150) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)delay_ms * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+      if (!g_mission_control_active) mission_control_refresh_borders();
+    });
+  }
+}
+
+void windows_mission_control_note_space_change(void) {
+  g_mc_last_space_change = CFAbsoluteTimeGetCurrent();
+  g_mc_level_candidate_count = 0;
 }
 
 void windows_mission_control_poll(void) {

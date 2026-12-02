@@ -43,6 +43,22 @@ static uint32_t border_shimmer_color(const uint32_t* colors,
   return result;
 }
 
+// A border hidden for a long time (other Space, minimised) keeps no
+// full-window backing store; the next draw recreates it.
+static void border_release_backing_store(struct border* border) {
+  if (border->use_layer) return;
+  if (border->context) {
+    CGContextRelease(border->context);
+    border->context = NULL;
+  }
+  if (border->background_context) {
+    CGContextRelease(border->background_context);
+    border->background_context = NULL;
+  }
+  drawing_nine_slice_release(&border->nine_slice);
+  border->needs_redraw = true;
+}
+
 static void border_recreate_context(struct border* border) {
   if (border->context) CGContextRelease(border->context);
   border->context = border->wid
@@ -260,6 +276,52 @@ static bool border_check_too_small(struct border* border, CGRect window_frame) {
   return false;
 }
 
+static unsigned border_auto_inset_edges_for(CGRect window,
+                                             CGRect display,
+                                             float half) {
+  unsigned edges = 0;
+  if (CGRectIsNull(display)) return edges;
+  if (CGRectGetMinX(window) - half < CGRectGetMinX(display)) {
+    edges |= BORDER_INSET_LEFT;
+  }
+  if (CGRectGetMaxX(window) + half > CGRectGetMaxX(display)) {
+    edges |= BORDER_INSET_RIGHT;
+  }
+  if (CGRectGetMinY(window) - half < CGRectGetMinY(display)) {
+    edges |= BORDER_INSET_TOP;
+  }
+  if (CGRectGetMaxY(window) + half > CGRectGetMaxY(display)) {
+    edges |= BORDER_INSET_BOTTOM;
+  }
+  return edges;
+}
+
+static CGRect border_window_display_frame(CGRect window_frame) {
+  uint32_t count = 0;
+  if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || !count) {
+    return CGRectNull;
+  }
+  CGDirectDisplayID displays[16];
+  if (count > 16) count = 16;
+  if (CGGetActiveDisplayList(count, displays, &count) != kCGErrorSuccess) {
+    return CGRectNull;
+  }
+
+  CGRect selected = CGRectNull;
+  CGFloat selected_area = 0.0f;
+  for (uint32_t i = 0; i < count; ++i) {
+    CGRect display = CGDisplayBounds(displays[i]);
+    CGRect overlap = CGRectIntersection(window_frame, display);
+    if (CGRectIsNull(overlap) || CGRectIsEmpty(overlap)) continue;
+    CGFloat area = overlap.size.width * overlap.size.height;
+    if (area > selected_area) {
+      selected = display;
+      selected_area = area;
+    }
+  }
+  return selected;
+}
+
 static bool border_calculate_bounds(struct border* border,
                                     CGRect* frame,
                                     struct settings* settings) {
@@ -291,6 +353,16 @@ static bool border_calculate_bounds(struct border* border,
 
   window_frame.origin = (CGPoint){ -border_offset, -border_offset };
   border->drawing_bounds = window_frame;
+
+  border->auto_inset_edges = 0;
+  if (settings->border_position == BORDER_POSITION_AUTO) {
+    CGRect display = border_window_display_frame(border->target_bounds);
+    float half = border_appearance_extent(settings, border->focused) / 2.0f;
+    border->auto_inset_edges = border_auto_inset_edges_for(
+        border->target_bounds,
+        display,
+        half);
+  }
 
   return true;
 }
@@ -513,6 +585,91 @@ static void border_clear(struct border* border, CGRect frame) {
   CGContextClearRect(border->context, frame);
 }
 
+static void border_adaptive_fill(uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT],
+                                 uint32_t color) {
+  for (size_t side = 0; side < ADAPTIVE_COLOR_SIDE_COUNT; ++side) {
+    colors[side] = color;
+  }
+}
+
+// Colors used when a side could not be sampled. Focus mode is uniform, so it
+// needs one color even when the configured style has several.
+void border_adaptive_fallback_colors(
+    struct border* border,
+    struct settings* settings,
+    const struct color_style* style,
+    uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT]) {
+  (void)border;
+  bool focus_mode = settings->adaptive_color == ADAPTIVE_COLOR_MODE_FOCUS;
+  if (focus_mode) {
+    uint32_t color = 0;
+    if (style->stype == COLOR_STYLE_SOLID) {
+      color = style->color;
+    } else if (style->stype == COLOR_STYLE_GRADIENT) {
+      color = colors_lerp(style->gradient.color1, style->gradient.color2, 0.5f);
+    } else {
+      color = style->multi.left;
+    }
+    border_adaptive_fill(colors, color);
+    return;
+  }
+
+  if (style->stype == COLOR_STYLE_SOLID) {
+    border_adaptive_fill(colors, style->color);
+    return;
+  }
+  if (style->stype == COLOR_STYLE_MULTI) {
+    colors[ADAPTIVE_COLOR_SIDE_TOP] = style->multi.top;
+    colors[ADAPTIVE_COLOR_SIDE_RIGHT] = style->multi.right;
+    colors[ADAPTIVE_COLOR_SIDE_BOTTOM] = style->multi.bottom;
+    colors[ADAPTIVE_COLOR_SIDE_LEFT] = style->multi.left;
+    return;
+  }
+
+  // Sample the gradient where each edge's midpoint falls.
+  float right = style->gradient.direction == TL_TO_BR ? 0.75f : 0.25f;
+  float left = 1.0f - right;
+  colors[ADAPTIVE_COLOR_SIDE_TOP] = colors_lerp(style->gradient.color1,
+                                                style->gradient.color2,
+                                                style->gradient.direction
+                                                == TL_TO_BR
+                                                ? 0.25f : 0.25f);
+  colors[ADAPTIVE_COLOR_SIDE_BOTTOM] = colors_lerp(style->gradient.color1,
+                                                   style->gradient.color2,
+                                                   0.75f);
+  colors[ADAPTIVE_COLOR_SIDE_RIGHT] = colors_lerp(style->gradient.color1,
+                                                  style->gradient.color2,
+                                                  right);
+  colors[ADAPTIVE_COLOR_SIDE_LEFT] = colors_lerp(style->gradient.color1,
+                                                 style->gradient.color2,
+                                                 left);
+}
+
+static void border_fade_style(struct border* border,
+                              struct settings* settings,
+                              struct color_style* layer) {
+  if (settings->fade_duration <= 0.0f) return;
+  struct color_style inactive_layer = settings->inactive_window.layers[0];
+  struct color_style active_layer = settings->active_window.layers[0];
+  float t = border->focus_level;
+  if (layer->stype == COLOR_STYLE_SOLID
+      && inactive_layer.stype == COLOR_STYLE_SOLID
+      && active_layer.stype == COLOR_STYLE_SOLID) {
+    layer->color = colors_lerp(inactive_layer.color, active_layer.color, t);
+    layer->glow = inactive_layer.glow || active_layer.glow;
+  } else if (layer->stype == COLOR_STYLE_GRADIENT
+             && inactive_layer.stype == COLOR_STYLE_GRADIENT
+             && active_layer.stype == COLOR_STYLE_GRADIENT) {
+    layer->gradient.color1 = colors_lerp(inactive_layer.gradient.color1,
+                                         active_layer.gradient.color1,
+                                         t);
+    layer->gradient.color2 = colors_lerp(inactive_layer.gradient.color2,
+                                         active_layer.gradient.color2,
+                                         t);
+    layer->glow = inactive_layer.glow || active_layer.glow;
+  }
+}
+
 static void border_draw_slow(struct border* border, CGRect frame, struct settings* settings) {
   CGContextSaveGState(border->context);
   border->needs_redraw = false;
@@ -559,22 +716,44 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   }
 
   if (settings->fade_duration > 0.0f && appearance.layer_count > 0) {
-    struct color_style* layer = &appearance.layers[0];
-    struct color_style inactive_layer = settings->inactive_window.layers[0];
-    struct color_style active_layer = settings->active_window.layers[0];
-    float t = border->focus_level;
-    if (layer->stype == COLOR_STYLE_SOLID && inactive_layer.stype == COLOR_STYLE_SOLID && active_layer.stype == COLOR_STYLE_SOLID) {
-      layer->color = colors_lerp(inactive_layer.color, active_layer.color, t);
-      layer->glow = inactive_layer.glow || active_layer.glow;
-    } else if (layer->stype == COLOR_STYLE_GRADIENT && inactive_layer.stype == COLOR_STYLE_GRADIENT && active_layer.stype == COLOR_STYLE_GRADIENT) {
-      layer->gradient.color1 = colors_lerp(inactive_layer.gradient.color1, active_layer.gradient.color1, t);
-      layer->gradient.color2 = colors_lerp(inactive_layer.gradient.color2, active_layer.gradient.color2, t);
-      layer->glow = inactive_layer.glow || active_layer.glow;
-    }
+    border_fade_style(border, settings, &appearance.layers[0]);
   }
 
   bool is_double = appearance.layer_count == 2;
   struct color_style color_style = appearance.layers[0];
+
+  bool adaptive_focus = settings->adaptive_color == ADAPTIVE_COLOR_MODE_FOCUS;
+  bool adaptive_uniform = adaptive_focus
+                          && adaptive_color_uniform_cache_color(
+                                 &ADAPTIVE_COLOR_PALETTE_FOCUS,
+                                 &border->adaptive_color_cache,
+                                 NULL);
+  bool adaptive_cache_ok = adaptive_focus
+                           ? adaptive_uniform
+                           : border->adaptive_color_cache.valid_mask != 0;
+  if (!is_double
+      && border->focused
+      && adaptive_color_mode_is_enabled(settings->adaptive_color)
+      && (adaptive_cache_ok || adaptive_focus)) {
+    uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT];
+    border_adaptive_fallback_colors(border,
+                                    settings,
+                                    &appearance.layers[0],
+                                    fallback);
+    uint32_t sides[ADAPTIVE_COLOR_SIDE_COUNT];
+    for (size_t side = 0; side < ADAPTIVE_COLOR_SIDE_COUNT; ++side) {
+      uint8_t mask = ADAPTIVE_COLOR_SIDE_MASK(side);
+      sides[side] = (border->adaptive_color_cache.valid_mask & mask)
+                    ? border->adaptive_color_cache.colors[side]
+                    : fallback[side];
+    }
+    memset(&color_style, 0, sizeof(color_style));
+    color_style.stype = COLOR_STYLE_MULTI;
+    color_style.multi.top = sides[ADAPTIVE_COLOR_SIDE_TOP];
+    color_style.multi.right = sides[ADAPTIVE_COLOR_SIDE_RIGHT];
+    color_style.multi.bottom = sides[ADAPTIVE_COLOR_SIDE_BOTTOM];
+    color_style.multi.left = sides[ADAPTIVE_COLOR_SIDE_LEFT];
+  }
   float base_extent = border_appearance_extent(settings, border->focused);
   float effective_extent = border->animating
                            && (border->anim_mode & ANIM_PULSE)
@@ -622,10 +801,30 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   border_clear(border, frame);
 
   bool inside = settings->border_position == BORDER_POSITION_INSIDE;
+  bool auto_position = settings->border_position == BORDER_POSITION_AUTO;
   CGRect path_rect = border->drawing_bounds;
+  if (auto_position && border->auto_inset_edges) {
+    // Only edges that touch a display move inside; the rest stay outside.
+    float auto_inset = effective_border_width / 2.0f;
+    if (border->auto_inset_edges & BORDER_INSET_LEFT) {
+      path_rect.origin.x += auto_inset;
+      path_rect.size.width -= auto_inset;
+    }
+    if (border->auto_inset_edges & BORDER_INSET_RIGHT) {
+      path_rect.size.width -= auto_inset;
+    }
+    if (border->auto_inset_edges & BORDER_INSET_TOP) {
+      path_rect.origin.y += auto_inset;
+      path_rect.size.height -= auto_inset;
+    }
+    if (border->auto_inset_edges & BORDER_INSET_BOTTOM) {
+      path_rect.size.height -= auto_inset;
+    }
+  }
   CGMutablePathRef inner_clip_path = CGPathCreateMutable();
   bool square_thick_above = settings->border_style == BORDER_STYLE_SQUARE
                             && !inside
+                            && !auto_position
                             && border_effective_order(settings) == BORDER_ORDER_ABOVE
                             && border_max_extent(settings) >= BORDER_TSMW;
   if (square_thick_above) {
@@ -654,6 +853,9 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   float corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM
                         ? 9.0
                         : border->radius;
+  if (auto_position && border->auto_inset_edges) {
+    corner_radius = fmaxf(corner_radius - effective_border_width / 2.0f, 0.0f);
+  }
 
   if (inside && !is_double) {
     float max_inset = fmaxf(fminf(path_rect.size.width,
@@ -835,6 +1037,9 @@ static bool border_nine_slice_fits(CGRect frame, const struct nine_slice* ns) {
 }
 
 static void border_draw(struct border* border, CGRect frame, struct settings* settings) {
+  if (!border->context) border_recreate_context(border);
+  if (!border->context) return;
+
   struct nine_slice ns;
   if (!border_nine_slice_style(border, settings, &ns)) {
     drawing_nine_slice_release(&border->nine_slice);
@@ -884,6 +1089,7 @@ static struct layer_style border_layer_style(struct border* border, struct setti
   style.truly_square = settings->border_style == BORDER_STYLE_SQUARE
                        && settings->border_order == BORDER_ORDER_ABOVE
                        && settings->border_width >= BORDER_TSMW;
+  border_fade_style(border, settings, &style.color);
   return style;
 }
 
@@ -898,6 +1104,9 @@ static bool border_layer_draw(struct border* border, CGRect frame, struct settin
 }
 
 static bool border_layer_style_expressible(struct border* border, struct settings* settings) {
+  // Auto position insets individual edges, which the cached layer art cannot.
+  if (settings->border_position == BORDER_POSITION_AUTO) return false;
+  if (adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
   if (settings_shimmer_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
   if (border->window_state == BORDER_WINDOW_STATE_STACK
@@ -970,7 +1179,6 @@ void border_update_internal(struct border* border, struct settings* settings) {
       float progress = elapsed / settings->fade_duration;
       if (progress >= 1.0f) {
         progress = 1.0f;
-        dispatch_source_cancel(border->fade_timer);
         border->fade_timer = NULL;
       }
       border->focus_level = border->focused ? progress : 1.0f - progress;
@@ -1024,6 +1232,7 @@ void border_update_internal(struct border* border, struct settings* settings) {
   uint64_t tags = window_tags(cid, border->target_wid);
   border->sticky = tags & WINDOW_TAG_STICKY;
   if (!border->sticky && !is_space_visible(cid, border->sid)) {
+    border_release_backing_store(border);
     border_hide(border);
     return;
   }
@@ -1032,6 +1241,7 @@ void border_update_internal(struct border* border, struct settings* settings) {
   bool shown = false;
   SLSWindowIsOrderedIn(cid, border->target_wid, &shown);
   if (!shown && !border->is_proxy) {
+    border_release_backing_store(border);
     border_hide(border);
     return;
   } 
@@ -1268,10 +1478,7 @@ void border_destroy(struct border* border) {
       border_destroy_proxy(proxy);
     }
     animation_stop(&border->animation);
-    if (border->fade_timer) {
-      dispatch_source_cancel(border->fade_timer);
-      border->fade_timer = NULL;
-    }
+    border->fade_timer = NULL;
     if (!border->is_proxy && border->cid != SLSMainConnectionID())
       SLSReleaseConnection(border->cid);
     settings_destroy(&border->setting_override);

@@ -94,6 +94,24 @@ int main(void) {
   border.target_bounds = CGRectMake(1.0, 2.0, NAN, 50.0);
   assert(!border_calculate_bounds(&border, &frame, &settings));
 
-  puts("inside/outside border geometry and bounds validation: ok");
+  CGRect display = CGRectMake(0.0, 0.0, 1000.0, 800.0);
+  CGRect centered = CGRectMake(200.0, 200.0, 300.0, 300.0);
+  assert(border_auto_inset_edges_for(centered, display, 1.0f) == 0);
+
+  CGRect top_left = CGRectMake(0.0, 0.0, 300.0, 300.0);
+  assert(border_auto_inset_edges_for(top_left, display, 1.0f)
+         == (BORDER_INSET_LEFT | BORDER_INSET_TOP));
+
+  CGRect bottom_right = CGRectMake(700.0, 500.0, 300.0, 300.0);
+  assert(border_auto_inset_edges_for(bottom_right, display, 1.0f)
+         == (BORDER_INSET_RIGHT | BORDER_INSET_BOTTOM));
+
+  CGRect full = display;
+  assert(border_auto_inset_edges_for(full, display, 1.0f)
+         == (BORDER_INSET_LEFT | BORDER_INSET_RIGHT
+             | BORDER_INSET_TOP | BORDER_INSET_BOTTOM));
+  assert(border_auto_inset_edges_for(centered, CGRectNull, 1.0f) == 0);
+
+  puts("inside/outside/auto border geometry and bounds validation: ok");
   return 0;
 }

@@ -6,11 +6,18 @@
 #include "animation.h"
 #include "hashtable.h"
 #include "misc/app_rules.h"
+#include "adaptive_color.h"
 
 #define BORDER_ORDER_ABOVE 1
 #define BORDER_ORDER_BELOW -1
 #define BORDER_POSITION_OUTSIDE 0
 #define BORDER_POSITION_INSIDE 1
+#define BORDER_POSITION_AUTO 2
+
+#define BORDER_INSET_LEFT   (1 << 0)
+#define BORDER_INSET_RIGHT  (1 << 1)
+#define BORDER_INSET_TOP    (1 << 2)
+#define BORDER_INSET_BOTTOM (1 << 3)
 #define BORDER_STYLE_ROUND  'r'
 #define BORDER_STYLE_ROUND_UNIFORM 'u'
 #define BORDER_STYLE_SQUARE 's'
@@ -89,6 +96,7 @@ struct settings {
   int border_position;
   bool ax_focus;
   bool active_only;
+  enum adaptive_color_mode adaptive_color;
   int animation;
   int inactive_animation;
   float animation_duration;
@@ -119,6 +127,7 @@ struct settings {
 
    bool hide_on_mc;
    bool hide_on_expose;
+   bool hide_single_window;
 };
 
 static inline void settings_reset_filter_tables(struct settings* settings) {
@@ -338,6 +347,11 @@ struct border {
   bool needs_redraw;
   bool too_small;
   bool sticky;
+  bool hidden_single_window;
+  unsigned auto_inset_edges;
+  uint64_t adaptive_generation;
+  struct adaptive_color_cache adaptive_color_cache;
+  struct adaptive_color_switch_confirmation adaptive_color_confirmation;
   enum border_window_state window_state;
   uint64_t update_generation;
 
@@ -390,6 +404,7 @@ struct border {
   float anim_stroke_width;
   CFTimeInterval shimmer_last_draw;
   float focus_level;
+  // Non-NULL while a fade runs; all fades share the timer in windows.c.
   dispatch_source_t fade_timer;
 
   bool is_proxy;
@@ -423,3 +438,8 @@ void border_hide(struct border* border);
 void border_unhide(struct border* border);
 
 struct settings* border_get_settings(struct border* border);
+void border_adaptive_fallback_colors(
+    struct border* border,
+    struct settings* settings,
+    const struct color_style* style,
+    uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT]);

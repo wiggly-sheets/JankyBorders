@@ -8,6 +8,8 @@ extern bool g_mission_control_active;
 void windows_update_inactive(struct table* windows);
 void windows_update_active(struct table* windows);
 void windows_update_all(struct table* windows);
+void windows_update_visibility(struct table* windows);
+void windows_note_space_change(void);
 void windows_update_notifications(struct table* windows);
 
 void windows_window_update(struct table* windows, uint32_t wid);
@@ -19,6 +21,7 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid);
 bool windows_window_destroy(struct table* windows, uint32_t wid, uint32_t sid);
 
 void windows_add_existing_windows(struct table* windows);
+void windows_apply_single_window_rule(struct table* windows);
 void windows_cleanup_orphaned_borders(struct table* windows);
 void windows_hide_all_borders(struct table* windows);
 void windows_mission_control_window_created(int cid, uint32_t wid);

@@ -1,5 +1,6 @@
 #pragma once
 #include "helpers.h"
+#include <time.h>
 
 static inline uint64_t get_active_space_id(int cid) {
   uint32_t count;
@@ -29,19 +30,35 @@ static inline uint64_t get_active_space_id(int cid) {
   return sid;
 }
 
+// One display-list fetch serves every border update in a short window,
+// instead of one fetch per border.
 static inline bool is_space_visible(int cid, uint64_t sid) {
-  CFArrayRef displays = SLSCopyManagedDisplays(cid);
-  if (!displays) return false;
-  uint32_t space_count = CFArrayGetCount(displays);
+  enum { SPACE_CACHE_MAX = 16, SPACE_CACHE_MS = 5 };
+  static struct {
+    uint64_t fetched;
+    int count;
+    uint64_t spaces[SPACE_CACHE_MAX];
+  } cache;
 
-  for (int i = 0; i < space_count; i++) {
-    if (sid == SLSManagedDisplayGetCurrentSpace(cid,
-                           (CFStringRef)CFArrayGetValueAtIndex(displays, i))) {
+  uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  if (!cache.fetched || now - cache.fetched > SPACE_CACHE_MS * NSEC_PER_MSEC) {
+    cache.fetched = now;
+    cache.count = 0;
+    CFArrayRef displays = SLSCopyManagedDisplays(cid);
+    if (displays) {
+      int count = (int)CFArrayGetCount(displays);
+      if (count > SPACE_CACHE_MAX) count = SPACE_CACHE_MAX;
+      for (int i = 0; i < count; i++) {
+        cache.spaces[i] = SLSManagedDisplayGetCurrentSpace(
+            cid, (CFStringRef)CFArrayGetValueAtIndex(displays, i));
+      }
+      cache.count = count;
       CFRelease(displays);
-      return true;
     }
   }
 
-  CFRelease(displays);
+  for (int i = 0; i < cache.count; i++) {
+    if (cache.spaces[i] == sid) return true;
+  }
   return false;
 }

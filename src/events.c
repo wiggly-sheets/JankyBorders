@@ -85,6 +85,43 @@ static inline void schedule_space_update(uint64_t delay_us) {
 #define SWAP_QUIET_US 50000
 #define SWAP_MAX_WIDS 8
 
+static struct coalesced_job g_resize_job;
+static uint32_t g_resize_wids[SWAP_MAX_WIDS];
+static int g_resize_count;
+
+static bool resize_pending_add(uint32_t wid) {
+  for (int i = 0; i < g_resize_count; ++i) {
+    if (g_resize_wids[i] == wid) return true;
+  }
+  if (g_resize_count >= SWAP_MAX_WIDS) return false;
+  g_resize_wids[g_resize_count++] = wid;
+  return true;
+}
+
+static void resize_flush(void) {
+  uint32_t wids[SWAP_MAX_WIDS];
+  int count = g_resize_count > SWAP_MAX_WIDS ? SWAP_MAX_WIDS : g_resize_count;
+  memcpy(wids, g_resize_wids, (size_t)count * sizeof(uint32_t));
+  g_resize_count = 0;
+  for (int i = 0; i < count; ++i) {
+    struct border* border = table_find(&g_windows, &wids[i]);
+    if (border) border_update(border, false);
+  }
+}
+
+// Live resize delivers far more events than the frame rate. Redraw at most
+// once per ~12 ms, keeping the last window of a drag for the trailing run.
+static void resize_defer(uint32_t wid) {
+  if (!resize_pending_add(wid)) {
+    struct border* border = table_find(&g_windows, &wid);
+    if (border) border_update(border, false);
+    return;
+  }
+  schedule_coalesced(&g_resize_job, 12000, ^{
+    resize_flush();
+  });
+}
+
 static struct coalesced_job g_swap_job;
 static uint32_t g_swap_wids[SWAP_MAX_WIDS];
 static int g_swap_count;
@@ -184,11 +221,13 @@ static void window_spawn_handler(uint32_t event,
       debug("Window Created: %d %d\n", wid, sid);
       windows_determine_and_focus_active_window(windows);
     }
+    windows_apply_single_window_rule(windows);
   } else if (event == EVENT_WINDOW_DESTROY) {
     if (windows_window_destroy(windows, wid, sid)) {
       debug("Window Destroyed: %d %d\n", wid, sid);
     }
     windows_determine_and_focus_active_window(windows);
+    windows_apply_single_window_rule(windows);
   }
 }
 
@@ -226,7 +265,7 @@ static void window_modify_handler(uint32_t event, uint32_t* window_id, size_t _,
       struct border* border = table_find(windows, &wid);
       if (border) border_update(border, false);
     } else {
-      windows_window_update(windows, wid);
+      resize_defer(wid);
     }
   } else if (event == EVENT_WINDOW_REORDER) {
     debug("Window Reorder (and focus): %d\n", wid);
@@ -269,6 +308,7 @@ static void front_app_handler(uint32_t event, void* data, size_t len, int cid) {
 }
 
 static void space_handler() {
+  windows_note_space_change();
   border_space_change_begin();
   // Not all native-fullscreen windows have yet updated their space id...
   schedule_space_update(20000);
