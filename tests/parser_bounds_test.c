@@ -102,7 +102,7 @@ int main(void) {
   char replacement[] = "blacklist=kitty";
   assert(parse_one(&snapshot, replacement) == BORDER_UPDATE_MASK_RECREATE_ALL);
   assert(snapshot.owns_filter_tables);
-  assert(table_find(&settings.blacklist, "Safari"));
+  assert(table_find(&settings.blacklist, "safari"));
   assert(!table_find(&settings.blacklist, "kitty"));
   assert(table_find(&snapshot.blacklist, "kitty"));
 
@@ -112,7 +112,7 @@ int main(void) {
   assert(kitty && !kitty->match_all_windows && kitty->pattern_count == 1);
   assert(app_rule_matches(kitty, "Scratch"));
   assert(!app_rule_matches(kitty, "Terminus"));
-  struct app_rule* safari = table_find(&settings.blacklist, "Safari");
+  struct app_rule* safari = table_find(&settings.blacklist, "safari");
   assert(safari && safari->match_all_windows);
   char invalid_rule[] = "blacklist=kitty:[";
   assert(parse_one(&settings, invalid_rule) == BORDER_UPDATE_MASK_RECREATE_ALL);

@@ -72,6 +72,7 @@ static bool parse_app_rules(struct table* list,
     }
     app = trim_whitespace(app);
     if (!app || strlen(app) == 0) continue;
+    for (char* c = app; *c; ++c) *c = (char)tolower((unsigned char)*c);
 
     struct app_rule* rule = table_find(list, app);
     if (!rule) {

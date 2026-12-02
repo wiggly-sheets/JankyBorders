@@ -4,6 +4,7 @@
 #include "misc/ax.h"
 #include "misc/mission_control.h"
 #include <QuartzCore/QuartzCore.h>
+#include <CoreFoundation/CoreFoundation.h>
 #ifdef ADAPTIVE_COLOR_ENABLED
 #include "adaptive_lifecycle.h"
 #include "edge_sampler.h"
@@ -413,6 +414,53 @@ static char* window_copy_title(uint32_t wid, pid_t pid) {
   return title;
 }
 
+static void app_name_lower(const char* name, char* out, size_t size) {
+  size_t i = 0;
+  for (; name && name[i] && i + 1 < size; ++i) {
+    out[i] = (char)tolower((unsigned char)name[i]);
+  }
+  out[i] = '\0';
+}
+
+// A filter may name the app by its bundle display name ("Affinity Photo 2")
+// while the window owner process is "AffinityPhoto2".
+static void app_bundle_name_lower(pid_t pid, char* out, size_t size) {
+  out[0] = '\0';
+  char path[PROC_PIDPATHINFO_MAXSIZE];
+  if (proc_pidpath(pid, path, sizeof(path)) <= 0) return;
+  char* app = strstr(path, ".app");
+  if (!app) return;
+  app[4] = '\0';
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+      NULL, (const UInt8*)path, strlen(path), true);
+  if (!url) return;
+  CFBundleRef bundle = CFBundleCreate(NULL, url);
+  CFRelease(url);
+  if (!bundle) return;
+  CFStringRef name = CFBundleGetValueForInfoDictionaryKey(
+      bundle, CFSTR("CFBundleDisplayName"));
+  if (!name) {
+    name = CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("CFBundleName"));
+  }
+  if (name) {
+    CFStringGetCString(name, out, (CFIndex)size, kCFStringEncodingUTF8);
+  }
+  CFRelease(bundle);
+  for (char* c = out; *c; ++c) *c = (char)tolower((unsigned char)*c);
+}
+
+static struct app_rule* app_rule_find(struct table* list,
+                                      const char* app_name,
+                                      pid_t pid) {
+  char lower[PROC_PIDPATHINFO_MAXSIZE];
+  app_name_lower(app_name, lower, sizeof(lower));
+  struct app_rule* rule = table_find(list, lower);
+  if (rule) return rule;
+  char display[512];
+  app_bundle_name_lower(pid, display, sizeof(display));
+  return display[0] ? table_find(list, display) : NULL;
+}
+
 static bool app_allowed(struct settings* settings,
                         char* app_name,
                         uint32_t wid,
@@ -423,7 +471,7 @@ static bool app_allowed(struct settings* settings,
   bool title_access = ax_check_trust(true);
 
   if (settings->whitelist_enabled) {
-    struct app_rule* rule = table_find(&settings->whitelist, app_name);
+    struct app_rule* rule = app_rule_find(&settings->whitelist, app_name, pid);
     if (!rule) return false;
     if (!rule->match_all_windows && title_access) {
       title = window_copy_title(wid, pid);
@@ -435,7 +483,7 @@ static bool app_allowed(struct settings* settings,
   }
 
   if (settings->blacklist_enabled) {
-    struct app_rule* rule = table_find(&settings->blacklist, app_name);
+    struct app_rule* rule = app_rule_find(&settings->blacklist, app_name, pid);
     if (rule) {
       if (rule->match_all_windows) {
         free(title);
