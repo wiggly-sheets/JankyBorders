@@ -304,20 +304,28 @@ static void border_add_gradient_glow_path(CGContextRef context,
   else drawing_add_rounded_rect(context, path_rect, corner_radius);
 }
 
+// CoreGraphics shadows take one color, so blur a white silhouette in an
+// isolated layer and tint what remains with the border gradient. The tint
+// keeps the spatial mapping, so each edge glows in its own gradient color
+// instead of one blended average.
 static void border_draw_gradient_glow(CGContextRef context,
-                                      const struct gradient* gradient,
+                                      CGGradientRef gradient,
+                                      const CGPoint direction[2],
                                       CGRect path_rect,
                                       float inset,
                                       float corner_radius,
                                       float blur_radius,
+                                      float width,
                                       bool square) {
-  float a, r, g, b;
-  colors_mix(gradient->color1, gradient->color2, &a, &r, &g, &b);
-  CGColorRef glow_color = CGColorCreateGenericRGB(r, g, b, a);
+  float reach = blur_radius * 3.0f + width + 1.0f;
+  CGRect layer_rect = CGRectInset(path_rect, -reach, -reach);
 
   CGContextSaveGState(context);
-  CGContextSetShadowWithColor(context, CGSizeZero, blur_radius, glow_color);
-  CGColorRelease(glow_color);
+  CGContextBeginTransparencyLayerWithRect(context, layer_rect, NULL);
+
+  CGColorRef white = CGColorCreateGenericRGB(1.0f, 1.0f, 1.0f, 1.0f);
+  CGContextSetShadowWithColor(context, CGSizeZero, blur_radius, white);
+  CGColorRelease(white);
   CGContextSetRGBFillColor(context, 1.0f, 1.0f, 1.0f, 1.0f);
   CGContextSetRGBStrokeColor(context, 1.0f, 1.0f, 1.0f, 1.0f);
   border_add_gradient_glow_path(context,
@@ -337,6 +345,15 @@ static void border_draw_gradient_glow(CGContextRef context,
                                 square       );
   if (square) CGContextFillPath(context);
   else CGContextStrokePath(context);
+
+  CGContextSetBlendMode(context, kCGBlendModeSourceIn);
+  CGContextDrawLinearGradient(context,
+                              gradient,
+                              direction[0],
+                              direction[1],
+                              0             );
+
+  CGContextEndTransparencyLayer(context);
   CGContextRestoreGState(context);
 }
 
@@ -414,11 +431,13 @@ static void border_draw_double_layer(struct border* border,
     if (style->glow) {
       float blur_radius = border_animation_glow_blur(border, 10.0f);
       border_draw_gradient_glow(context,
-                                &style->gradient,
+                                gradient,
+                                gradient_dir,
                                 layer_rect,
                                 0.0f,
                                 layer_corner_radius,
                                 blur_radius,
+                                width,
                                 square);
     }
 
@@ -707,11 +726,13 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
       float blur_radius = square_thick_above ? BORDER_TSMN : 10.0f;
       blur_radius = border_animation_glow_blur(border, blur_radius);
       border_draw_gradient_glow(border->context,
-                                &color_style.gradient,
+                                gradient,
+                                gradient_dir,
                                 path_rect,
                                 inside && square ? 0.0f : inset,
                                 corner_radius,
                                 blur_radius,
+                                effective_border_width,
                                 square               );
     }
 

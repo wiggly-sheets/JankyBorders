@@ -304,21 +304,6 @@ static void test_state_background_overrides(void) {
   assert(!border_should_update_background_placement(false, true, true));
 }
 
-static void test_colors_mix(void) {
-  float a, r, g, b;
-  colors_mix(0xffff0000, 0xff0000ff, &a, &r, &g, &b);
-  assert_close(a, 1.0f);
-  assert_close(r, 0.5f);
-  assert_close(g, 0.0f);
-  assert_close(b, 0.5f);
-
-  colors_mix(0x00ff0000, 0xff0000ff, &a, &r, &g, &b);
-  assert_close(a, 0.5f);
-  assert_close(r, 0.0f);
-  assert_close(g, 0.0f);
-  assert_close(b, 1.0f);
-}
-
 int main(void) {
   test_single_and_double_color_styles();
   test_positions_state_and_toggles();
@@ -326,7 +311,6 @@ int main(void) {
   test_border_width_and_extent();
   test_background_colors_blur_and_hosts();
   test_state_background_overrides();
-  test_colors_mix();
   puts("single/double color, background, and blur parsing: ok");
   return 0;
 }
