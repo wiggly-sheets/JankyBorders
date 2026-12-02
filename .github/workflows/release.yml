@@ -23,7 +23,7 @@ jobs:
         run: |
           for arch in arm64 x86_64; do
             make clean
-            make CFLAGS="-std=c99 -O3 -g -arch ${arch}"
+            make CFLAGS="-std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED -arch ${arch}"
             ./bin/borders --version
           done
 
@@ -35,7 +35,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           for arch in arm64 x86_64; do
             make clean
-            make CFLAGS="-std=c99 -O3 -g -arch ${arch}"
+            make CFLAGS="-std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED -arch ${arch}"
             # -n keeps the archive nameless. gunzip -N (Homebrew) would otherwise
             # restore the stored name "borders" and the .gz filename would be lost.
             gzip -n -c bin/borders > "borders-${version}-${arch}-macos.gz"
