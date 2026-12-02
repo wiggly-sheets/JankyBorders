@@ -49,6 +49,14 @@ static inline void execute_config_file(const char* name, const char* filename) {
   }
   if (pid > 0) return;
 
+  // launchd starts with a minimal PATH, so a config that calls `borders`
+  // cannot resolve it. Put the Homebrew bins first without dropping the rest.
+  const char* path_env = getenv("PATH");
+  char search_path[PATH_MAX];
+  snprintf(search_path, sizeof(search_path), "/opt/homebrew/bin:/usr/local/bin:%s",
+           path_env && *path_env ? path_env : "/usr/bin:/bin");
+  setenv("PATH", search_path, 1);
+
   alarm(60);
   execv(path, (char*[]){ path, NULL });
   // Not a binary, or not executable: interpret it as a shell script.
