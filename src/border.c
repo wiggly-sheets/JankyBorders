@@ -1234,9 +1234,7 @@ void border_update_internal(struct border* border, struct settings* settings) {
 
   uint64_t tags = window_tags(cid, border->target_wid);
   border->sticky = tags & WINDOW_TAG_STICKY;
-  if (border->hidden_single_window
-      && settings->hide_single_window
-      && !settings->active_only) {
+  if (border->hidden_single_window && settings->hide_single_window) {
     border_hide(border);
     return;
   }
