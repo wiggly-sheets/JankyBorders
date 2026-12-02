@@ -347,6 +347,14 @@ static void test_multi_stop_gradients(void) {
   assert(gradient->anim_mode == GRADIENT_ANIM_CYCLE);
   assert_close(gradient->anim_duration, 4.f);
   assert(gradient_color_at(gradient, 0.5f) != 0);
+
+  // A double border's inner layer must also start the animation ticker.
+  assert(parse_one(&settings,
+                   "active_color=double(0xffff0000,animate(gradient(angle=0,"
+                   "0xffff0000,0xff0000ff),spin,2))")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  assert(settings.active_window.layer_count == 2);
+  assert(settings_continuous_animation_enabled(&settings));
 }
 
 int main(void) {

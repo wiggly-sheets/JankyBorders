@@ -243,11 +243,14 @@ static inline bool settings_shimmer_enabled(const struct settings* settings) {
 }
 
 static inline bool settings_continuous_animation_enabled(const struct settings* settings) {
-  return settings_shimmer_enabled(settings)
-         || (settings->active_window.layer_count > 0
-             && color_style_gradient_animated(&settings->active_window.layers[0]))
-         || (settings->inactive_window.layer_count > 0
-             && color_style_gradient_animated(&settings->inactive_window.layers[0]));
+  if (settings_shimmer_enabled(settings)) return true;
+  for (uint32_t i = 0; i < settings->active_window.layer_count; ++i) {
+    if (color_style_gradient_animated(&settings->active_window.layers[i])) return true;
+  }
+  for (uint32_t i = 0; i < settings->inactive_window.layer_count; ++i) {
+    if (color_style_gradient_animated(&settings->inactive_window.layers[i])) return true;
+  }
+  return false;
 }
 
 static inline float border_appearance_extent(const struct settings* settings,

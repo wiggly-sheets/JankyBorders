@@ -746,6 +746,11 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   }
 
   bool is_double = appearance.layer_count == 2;
+  if (is_double) {
+    // Double borders draw both layers straight from the appearance, so animate each.
+    border_apply_gradient_animation(&appearance.layers[0]);
+    border_apply_gradient_animation(&appearance.layers[1]);
+  }
   struct color_style color_style = appearance.layers[0];
 
   bool adaptive_focus = settings->adaptive_color == ADAPTIVE_COLOR_MODE_FOCUS;
