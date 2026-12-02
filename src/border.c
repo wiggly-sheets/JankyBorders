@@ -997,6 +997,8 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
   // Adaptive colors are resolved per edge in the CG path.
   if (border->focused
       && adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
+  // Auto insets display-touching edges, which the cached nine-slice art cannot.
+  if (settings->border_position == BORDER_POSITION_AUTO) return false;
   if (settings->show_background) return false;
   if (settings->border_style != BORDER_STYLE_ROUND
       && settings->border_style != BORDER_STYLE_ROUND_UNIFORM) return false;
@@ -1019,7 +1021,9 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
 
   ns->color = color_style.color;
   ns->border_width = settings->border_width;
-  ns->outer_offset = settings->border_width + BORDER_PADDING;
+  ns->outer_offset = settings->border_position == BORDER_POSITION_INSIDE
+                     ? settings->border_width / 2.0f
+                     : settings->border_width + BORDER_PADDING;
   ns->uniform = settings->border_style == BORDER_STYLE_ROUND_UNIFORM;
   ns->corner_radius = ns->uniform ? 9.f : border->radius;
   ns->inner_radius = border->inner_radius;
@@ -1083,7 +1087,9 @@ static struct layer_style border_layer_style(struct border* border, struct setti
   style.show_background = settings->show_background
                           && settings->border_order != BORDER_ORDER_ABOVE;
   style.border_width = settings->border_width;
-  style.outer_offset = settings->border_width + BORDER_PADDING;
+  style.outer_offset = settings->border_position == BORDER_POSITION_INSIDE
+                       ? settings->border_width / 2.0f
+                       : settings->border_width + BORDER_PADDING;
   style.inner_radius = border->inner_radius;
   style.border_style = settings->border_style;
   style.corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM
