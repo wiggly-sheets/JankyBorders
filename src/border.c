@@ -1245,6 +1245,10 @@ void border_update_internal(struct border* border, struct settings* settings) {
     if (border->wid) window_send_to_space(cid, border->wid, current_sid);
     if (border->background_wid)
       window_send_to_space(cid, border->background_wid, current_sid);
+    // The window arrived on a different Space. Settle the single-window rule
+    // before this update can order the border in.
+    border->hidden_single_window = settings->hide_single_window
+      && windows_space_has_single_window_for_sid(current_sid);
   }
   CGRect frame;
   if (!border_calculate_bounds(border, &frame, settings)) return;

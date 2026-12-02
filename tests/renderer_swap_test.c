@@ -8,6 +8,12 @@ struct settings g_settings;
 struct table g_windows;
 bool g_mission_control_active = false;
 
+// Single-window hiding asks the window server; this test has none.
+bool windows_space_has_single_window_for_sid(uint64_t sid) {
+  (void)sid;
+  return false;
+}
+
 #define TEST_CID 1
 #define TEST_TARGET_WID 42
 

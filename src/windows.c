@@ -20,6 +20,8 @@ extern pid_t g_pid;
 extern struct settings g_settings;
 extern struct table g_windows;
 
+static int windows_space_window_count(int cid, uint64_t sid);
+
 #define ADAPTIVE_FOCUS_DEBOUNCE_MS UINT64_C(80)
 #define ADAPTIVE_RESIZE_DEBOUNCE_MS UINT64_C(150)
 #define ADAPTIVE_RETRY_DELAY_MS UINT64_C(250)
@@ -591,10 +593,13 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
           border_set_detected_radius(border, detected_radius);
           border->target_wid = wid;
           border->sid = sid;
+          // Decide before the first draw so a one-window Space never flashes a border.
+          border->hidden_single_window = g_settings.hide_single_window
+            && windows_space_has_single_window_for_sid(sid);
           if (g_settings.active_only) border->focused = true;
           else border->focused = (wid == windows_active_window_id(cid));
           border_invalidate_props(border);
-          border_update(border, false);
+          if (!border->hidden_single_window) border_update(border, false);
           if (settings_continuous_animation_enabled(border_get_settings(border))) animation_start_ticker();
           windows_update_notifications(windows);
         }
@@ -1167,6 +1172,9 @@ void windows_draw_borders_on_current_spaces(struct table* windows) {
   debug("Space Change: Consistency check\n");
   if (g_mission_control_active && g_settings.hide_on_mc) return;
   int cid = SLSMainConnectionID();
+  // Settle the single-window rule before borders are updated, so switching to a
+  // one-window Space hides them instead of drawing them once first.
+  windows_apply_single_window_rule(windows);
   if (g_settings.active_only) {
     windows_determine_and_focus_active_window(windows);
     windows_apply_single_window_rule(windows);
@@ -1302,6 +1310,12 @@ static int windows_space_window_count(int cid, uint64_t sid) {
   }
   CFRelease(iterator);
   return count;
+}
+
+// Count straight from SkyLight so a border can be hidden before it exists in
+// the border table. Used when a window changes Space.
+bool windows_space_has_single_window_for_sid(uint64_t sid) {
+  return windows_space_window_count(SLSMainConnectionID(), sid) <= 1;
 }
 
 static bool windows_space_has_single_window(struct table* windows,

@@ -22,6 +22,7 @@ bool windows_window_destroy(struct table* windows, uint32_t wid, uint32_t sid);
 
 void windows_add_existing_windows(struct table* windows);
 void windows_apply_single_window_rule(struct table* windows);
+bool windows_space_has_single_window_for_sid(uint64_t sid);
 void windows_cleanup_orphaned_borders(struct table* windows);
 void windows_hide_all_borders(struct table* windows);
 void windows_mission_control_window_created(int cid, uint32_t wid);
