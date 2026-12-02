@@ -108,10 +108,12 @@ API, thereby being faster than comparable tools.
 	from _0_ through _256_. The default is _0_.
 
 *position=<position>*
-	Either _outside_ (default) or _inside_. Inside borders draw within the
-	window bounds, making them visible for maximized and edge-to-edge windows.
-	Inside borders always use above-window ordering, so _position=inside_
-	overrides _order=below_.
+	Either _outside_ (default), _inside_, or _auto_. Inside borders draw within
+	the window bounds, making them visible for maximized and edge-to-edge
+	windows. Inside borders always use above-window ordering, so
+	_position=inside_ overrides _order=below_. _auto_ draws outside, except on
+	edges that touch a display, where the border moves inside so it stays
+	visible. _auto_ uses the CoreGraphics renderer.
 
 *hidpi=<boolean>*
 	If set to _on_, the border will be drawn with retina resolution.
@@ -130,6 +132,17 @@ API, thereby being faster than comparable tools.
 *active_only=<boolean>*
 	If set to _on_, only focused window receives a border. This reduces backing
 	surface use; _inactive_color_ has no visible effect. _off_ is default.
+
+*adaptive_color=<off|active|focus>*
+	Colors the focused border from the pixels behind each edge. _active_ picks
+	black or white per edge; _focus_ picks one accent color for the whole
+	border. Requires Screen Recording permission and is ignored for
+	_apply-to_ windows. _off_ is default.
+
+*hide_single_window=<boolean>*
+	If set to _on_, borders are hidden on a Space that has only one window, and
+	appear when a second window arrives. _off_ is default. Has no effect with
+	_active_only_ enabled.
 
 *toggle=on*
 	Toggles all borders without changing their appearance settings. Repeat the
@@ -230,8 +243,8 @@ could be issued. The file is read by _/bin/sh_ and does not need to be executabl
 	required; it cannot be nested inside _double(...)_. Corners use their
 	adjacent vertical edge color.
 
-	The glow color for a gradient is the alpha-weighted blend of its two
-	endpoint colors.
+	A glowing gradient uses the gradient color at each point of the glow, so
+	every edge glows in its own color instead of one blended average.
 
 *<color_list>*
 	A comma-separated list of 2-16 solid _0xAARRGGBB_ colors.

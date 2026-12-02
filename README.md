@@ -45,12 +45,28 @@ Every border setting can be changed at runtime by running `borders` again with n
 
 ## Features
 
+### What is new in this fork
+
+- Double borders with independent outer and inner color styles and a configurable gap
+- Gradient, glow, and glow-on-gradient rendering, including per-edge `multi(...)` colors
+- Focus animations, inactive animations, shimmer, fade, and pulse
+- Focus-aware window backgrounds, blur, and a CoreAnimation renderer with a CoreGraphics fallback
+- `position=inside` and `position=auto` for edge-to-edge and display-touching windows
+- Adaptive corners that stay square when macOS reports a radius of 0 or 1
+- Application and window-title filters, `active_only`, sticky-window following, and per-window `apply-to` overrides
+- Hide borders in Mission Control, on single-window Spaces, and while yabai moves windows
+- Adaptive border color sampled from the pixels behind each edge
+- Faster redraws: coalesced resizes, one shared fade ticker, cached Space visibility, and released backing stores for hidden borders
+- A `make install-service` LaunchAgent for builds from source
+
 ### Borders
 
 - Solid `0xAARRGGBB` colors with independent active and inactive colors
 - `style=round` (follows the detected window radius), `style=uniform` (fixed radius), `style=square`, or `style=none`
 - `position=inside` draws within the window bounds, so maximized and edge-to-edge windows keep a visible border
+- `position=auto` draws outside, except on display-touching edges where the border moves inside
 - `active_only=on` borders only the focused window and saves backing surfaces
+- `hide_single_window=on` hides borders on a Space until it holds more than one window
 - `toggle=on` hides every border without losing the current colors or widths
 - `apply-to=<window-id>` changes one window at a time from a script
 - Adaptive corners: a detected radius of `0` or `1` stays perfectly square across both layers
@@ -75,7 +91,23 @@ borders \
 - `gradient(top_left=...,top_right=...,bottom_left=...,bottom_right=...)` blends colors across the border
 - `glow(color)` adds an outer glow
 - `multi(left=...,top=...,right=...,bottom=...)` colors every edge separately
-- `glow(gradient(...))` combines the two
+- `glow(gradient(...))` glows in the border's own gradient colors, not one blended average
+
+### Adaptive color
+
+`adaptive_color=active` samples the pixels behind the focused window and picks
+black or white for each edge. `adaptive_color=focus` picks one accent color for
+the whole border instead. The sample is taken when focus, size, or Space changes,
+with debouncing and a retry for transient capture failures.
+
+```bash
+borders adaptive_color=active
+borders adaptive_color=focus
+```
+
+Adaptive color needs Screen Recording permission for the terminal or service
+that runs `borders`. It applies to the focused border only, disables glow while
+active, and does not apply to `apply-to` overrides.
 
 ### Focus animations
 
@@ -243,6 +275,12 @@ make check    # compile with -Wall -Wextra, syntax only
 make test     # build and run the test suite
 make asan     # run the test suite under ASan and UBSan
 make clean
+
+# Run the checkout as a per-user LaunchAgent
+make install-service
+make update-service
+make service-status
+make uninstall-service
 ```
 
 The release asset is built with both architectures:

@@ -148,10 +148,12 @@ from \fI0\fR through \fI256\fR.\& The default is \fI0\fR.\&
 .RE
 \fBposition=<position>\fR
 .RS 4
-Either \fIoutside\fR (default) or \fIinside\fR.\& Inside borders draw within the
-window bounds, making them visible for maximized and edge\-to\-edge windows.\&
-Inside borders always use above\-window ordering, so \fIposition=inside\fR
-overrides \fIorder=below\fR.\&
+Either \fIoutside\fR (default), \fIinside\fR, or \fIauto\fR.\& Inside borders
+draw within the window bounds, making them visible for maximized and
+edge\-to\-edge windows.\& Inside borders always use above\-window ordering, so
+\fIposition=inside\fR overrides \fIorder=below\fR.\& \fIauto\fR draws outside,
+except on edges that touch a display, where the border moves inside so it stays
+visible.\& \fIauto\fR uses the CoreGraphics renderer.\&
 .PP
 .RE
 \fBhidpi=<boolean>\fR
@@ -178,6 +180,21 @@ modifying window properties on a system level (e.\&g.\& yabai).\&
 .RS 4
 If set to \fIon\fR, only focused window receives a border.\& This reduces backing
 surface use; \fIinactive_color\fR has no visible effect.\& \fIoff\fR is default.\&
+.PP
+.RE
+\fBadaptive_color=<off|active|focus>\fR
+.RS 4
+Colors the focused border from the pixels behind each edge.\& \fIactive\fR picks
+black or white per edge; \fIfocus\fR picks one accent color for the whole
+border.\& Requires Screen Recording permission and is ignored for
+\fIapply\-to\fR windows.\& \fIoff\fR is default.\&
+.PP
+.RE
+\fBhide_single_window=<boolean>\fR
+.RS 4
+If set to \fIon\fR, borders are hidden on a Space that has only one window, and
+appear when a second window arrives.\& \fIoff\fR is default.\& Has no effect
+with \fIactive_only\fR enabled.\&
 .PP
 .RE
 \fBtoggle=on\fR
@@ -320,8 +337,8 @@ Wrap each nested color independently; \fIglow(double(.\&.\&.\&))\fR is not suppo
 required; it cannot be nested inside \fIdouble(.\&.\&.\&)\fR.\& Corners use their
 adjacent vertical edge color.\&
 .PP
-The glow color for a gradient is the alpha\-weighted blend of its two
-endpoint colors.\&
+A glowing gradient uses the gradient color at each point of the glow, so
+every edge glows in its own color instead of one blended average.\&
 .PP
 .RE
 \fB<color_list>\fR

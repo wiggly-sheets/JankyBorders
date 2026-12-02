@@ -24,6 +24,9 @@ and [man-page source](https://github.com/FelixKratz/JankyBorders/blob/a7297ca7d1
 | Focus-aware background and blur controls                                | Local `codex/background-blur` branch and descendants only; not upstream        | Transparent; blur `0`                               | Immediate redraw and layer update                                      |
 | `background_host=auto\|border\|companion`                               | Local only; not upstream                                                       | `auto`                                              | Immediate redraw and layer update                                      |
 | `renderer=layer\|cg`                                                    | Local only; not upstream                                                       | `layer` (auto-falls back to CG when blur is active) | Recreates all borders                                                  |
+| `adaptive_color=off\|active\|focus`                                      | Local only; not upstream; needs Screen Recording                               | `off`                                               | Recreates all borders                                                  |
+| `position=auto`                                                         | Local only; not upstream                                                       | `outside`                                          | Recreates all borders                                                  |
+| `hide_single_window=on\|off`                                             | Local only; not upstream                                                       | `off`                                               | Recreates all borders                                                  |
 | `inactive_foreground=on\|off`                                           | Local only; not upstream                                                       | `off`                                               | Immediate redraw and layer update                                      |
 | Adaptive squaring for detected radius `0` or `1`                        | Local `codex/adaptive-square-radius` branch and descendants only; not upstream | Automatic                                           | Applied when radius geometry is detected                               |
 | `order=below` / `order=above`                                           | Implemented, explicitly unsupported and undocumented                           | `below`                                             | Immediate redraw of all borders                                        |
@@ -170,9 +173,10 @@ glow(gradient(top_left=0xAARRGGBB,bottom_right=0xAARRGGBB))
 glow(gradient(top_right=0xAARRGGBB,bottom_left=0xAARRGGBB))
 ```
 
-The visible stroke retains the requested gradient. Its glow color is computed
-from an alpha-weighted blend of both endpoints, rather than simply borrowing
-one endpoint. Rendering supports round, square, and uniform border geometry.
+The stroke and the glow both follow the requested gradient. Each point of the
+glow uses the gradient color at the same position, so a red-to-blue border
+glows red on its red side and blue on its blue side instead of one blended
+average. Rendering supports round, square, and uniform border geometry.
 The parser requires the complete expression and rejects trailing text without
 replacing the previous color; see [`parse.c`](../src/parse.c),
 [`border.c`](../src/border.c), and
@@ -181,6 +185,50 @@ replacing the previous color; see [`parse.c`](../src/parse.c),
 This nesting is border-only. Background colors accept one solid color and
 reject gradients and glow wrappers. The focus-animation `ramp` mode can be
 combined with a glow-gradient and animates the strength of its glow.
+
+### Adaptive border color
+
+`adaptive_color=active` samples the pixels behind the focused window and picks
+black or white per edge. `adaptive_color=focus` picks one accent color for the
+whole border. Sampling happens after focus, resize, unhide, and Space changes,
+with debouncing, a minimum interval between captures, and one retry for
+transient failures.
+
+```bash
+borders adaptive_color=active
+borders adaptive_color=focus
+```
+
+Requirements and limits:
+
+- Screen Recording permission for whatever process runs `borders`
+- focused border only; inactive borders keep the configured colors
+- glow is disabled while the adaptive override is active
+- not applied to `apply-to` overrides
+- forces the CoreGraphics renderer, because per-edge colors are not expressible
+  in the cached layer art
+
+### `position=auto`
+
+`position=auto` keeps the outside border on sides away from a display edge and
+moves the border inside on sides where the window touches a display. It uses the
+same half-width test that `position=inside` uses for maximized windows, and
+forces the CoreGraphics renderer because each edge has its own geometry.
+
+```bash
+borders position=auto
+```
+
+### `hide_single_window`
+
+`hide_single_window=on` hides every border on a Space that has only one tracked
+window. When a second window appears on that Space, the borders come back. It is
+ignored while `active_only=on`, because that mode already removes all other
+borders. Sticky windows are excluded from the count.
+
+```bash
+borders hide_single_window=on
+```
 
 ### Focus-change animations
 
