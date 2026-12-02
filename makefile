@@ -27,7 +27,7 @@ TEST_BINS = \
 	$(TEST_BIN_DIR)/mach-message \
 	$(TEST_BIN_DIR)/renderer-swap
 
-.PHONY: all debug test asan check clean $(TEST_BINS)
+.PHONY: all debug test asan check clean install-service update-service service-start service-stop service-restart service-status uninstall-service $(TEST_BINS)
 
 all: bin/borders
 
@@ -48,6 +48,27 @@ asan: test
 
 check:
 	$(CC) -std=c99 -O0 -Wall -Wextra -fsyntax-only $(FILES)
+
+install-service: bin/borders
+	scripts/local-service install
+
+update-service: bin/borders
+	scripts/local-service update
+
+service-start: bin/borders
+	scripts/local-service start
+
+service-stop:
+	scripts/local-service stop
+
+service-restart: bin/borders
+	scripts/local-service restart
+
+service-status:
+	scripts/local-service status
+
+uninstall-service:
+	scripts/local-service uninstall
 
 $(TEST_BIN_DIR)/border-radius: tests/border_radius_test.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) $< $(TEST_LDFLAGS) $(LIBS) -o $@

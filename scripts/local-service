@@ -1,0 +1,80 @@
+#!/bin/bash
+# Install borders as a per-user LaunchAgent built from this checkout.
+set -euo pipefail
+
+LABEL="io.github.wiggly-sheets.jankyborders.local"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+BIN="$ROOT/bin/borders"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG_DIR="$HOME/Library/Logs/JankyBorders"
+DOMAIN="gui/$(/usr/bin/id -u)"
+
+usage() {
+  echo "usage: $0 {install|update|start|stop|restart|status|uninstall}" >&2
+  exit 2
+}
+
+require_binary() {
+  if [[ ! -x "$BIN" ]]; then
+    echo "local-service: $BIN is missing; run make first" >&2
+    exit 1
+  fi
+}
+
+load_agent() {
+  /bin/launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+  /bin/launchctl bootstrap "$DOMAIN" "$PLIST"
+}
+
+install_agent() {
+  require_binary
+  /bin/mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
+  /bin/cat > "$PLIST" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$BIN</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$LOG_DIR/borders.log</string>
+  <key>StandardErrorPath</key><string>$LOG_DIR/borders.log</string>
+</dict>
+</plist>
+PLIST_EOF
+  load_agent
+  echo "local-service: installed $PLIST -> $BIN"
+  echo "local-service: grant Screen Recording to your terminal, then restart the service"
+}
+
+case "${1:-}" in
+  install) install_agent ;;
+  update)
+    require_binary
+    load_agent
+    echo "local-service: restarted with the current $BIN"
+    ;;
+  start)
+    require_binary
+    load_agent
+    ;;
+  stop)
+    /bin/launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+    ;;
+  restart)
+    require_binary
+    load_agent
+    echo "local-service: restarted"
+    ;;
+  status)
+    /bin/launchctl print "$DOMAIN/$LABEL"
+    ;;
+  uninstall)
+    /bin/launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+    /bin/rm -f "$PLIST"
+    echo "local-service: uninstalled $LABEL"
+    ;;
+  *) usage ;;
+esac
