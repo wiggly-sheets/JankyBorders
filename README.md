@@ -217,6 +217,8 @@ Or run it as a background service:
 brew services start borders
 ```
 
+The Homebrew formula ships the service definition. A checkout instead installs its own LaunchAgent with `make install-service`.
+
 ### Use a configuration file
 
 Start `borders` with no arguments and it reads `~/.config/borders/bordersrc` with `/bin/sh`. The file does not need to be executable.
@@ -278,7 +280,8 @@ make test     # build and run the test suite
 make asan     # run the test suite under ASan and UBSan
 make clean
 
-# Run the checkout as a per-user LaunchAgent
+# Run the checkout as a per-user LaunchAgent (development only;
+# Homebrew installs use `brew services start borders`)
 make install-service
 make update-service
 make service-status
