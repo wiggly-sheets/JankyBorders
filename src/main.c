@@ -146,7 +146,7 @@ static void message_handler(void* data, uint32_t len) {
       }
       border->needs_redraw = true;
       border_update(border, true);
-      if (settings_shimmer_enabled(&border->setting_override)) {
+      if (settings_continuous_animation_enabled(&border->setting_override)) {
         animation_start_ticker();
       }
     }
@@ -185,7 +185,7 @@ static void message_handler(void* data, uint32_t len) {
   } else if (update_mask & BORDER_UPDATE_MASK_INACTIVE) {
     windows_update_inactive(&g_windows);
   }
-  if (settings_shimmer_enabled(&g_settings)) animation_start_ticker();
+  if (settings_continuous_animation_enabled(&g_settings)) animation_start_ticker();
 }
 
 static bool send_args_to_server(mach_port_t port, int argc, char** argv) {
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
   if (!update_mask) execute_config_file("borders", "bordersrc");
   // Startup configuration bypasses message_handler(), which is normally
   // responsible for starting the redraw timer after enabling shimmer.
-  if (settings_shimmer_enabled(&g_settings)) animation_start_ticker();
+  if (settings_continuous_animation_enabled(&g_settings)) animation_start_ticker();
 
   #ifdef _YABAI_INTEGRATION
   yabai_register_mach_port(&g_windows);

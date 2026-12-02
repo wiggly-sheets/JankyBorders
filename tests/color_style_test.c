@@ -304,8 +304,54 @@ static void test_state_background_overrides(void) {
   assert(!border_should_update_background_placement(false, true, true));
 }
 
+static void test_multi_stop_gradients(void) {
+  struct settings settings = {};
+
+  assert(parse_one(&settings,
+                   "active_color=gradient(angle=90,0xffff0000,"
+                   "0xff00ff00@0.25,0xff0000ff)")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  struct gradient* gradient = &settings.active_window.layers[0].gradient;
+  assert(settings.active_window.layers[0].stype == COLOR_STYLE_GRADIENT);
+  assert(!settings.active_window.layers[0].glow);
+  assert(gradient->stop_count == 3);
+  assert_close(gradient->angle, 90.f);
+  assert(gradient->stops[0].color == 0xffff0000);
+  assert_close(gradient->stops[0].position, 0.f);
+  assert(gradient->stops[1].color == 0xff00ff00);
+  assert_close(gradient->stops[1].position, 0.25f);
+  assert(gradient->stops[2].color == 0xff0000ff);
+  assert_close(gradient->stops[2].position, 1.f);
+  assert(gradient->color1 == 0xffff0000);
+  assert(gradient->color2 == 0xff0000ff);
+  assert(gradient_color_at(gradient, 0.f) == 0xffff0000);
+  assert(gradient_color_at(gradient, 1.f) == 0xff0000ff);
+
+  assert(parse_one(&settings,
+                   "inactive_color=glow(animate(gradient(angle=0,"
+                   "0xffff0000,0xff0000ff),spin,2.5))")
+         == BORDER_UPDATE_MASK_INACTIVE);
+  gradient = &settings.inactive_window.layers[0].gradient;
+  assert(settings.inactive_window.layers[0].glow);
+  assert(gradient->stop_count == 2);
+  assert(gradient->anim_mode == GRADIENT_ANIM_SPIN);
+  assert_close(gradient->anim_duration, 2.5f);
+
+  assert(parse_one(&settings,
+                   "active_color=animate(gradient(angle=45,0xffff0000,"
+                   "0xffffff00,0xffffffff),cycle)")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  gradient = &settings.active_window.layers[0].gradient;
+  assert(settings.active_window.layers[0].stype == COLOR_STYLE_GRADIENT);
+  assert(gradient->stop_count == 3);
+  assert(gradient->anim_mode == GRADIENT_ANIM_CYCLE);
+  assert_close(gradient->anim_duration, 4.f);
+  assert(gradient_color_at(gradient, 0.5f) != 0);
+}
+
 int main(void) {
   test_single_and_double_color_styles();
+  test_multi_stop_gradients();
   test_positions_state_and_toggles();
   test_shimmer_settings();
   test_border_width_and_extent();

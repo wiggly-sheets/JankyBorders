@@ -232,9 +232,22 @@ enum border_window_state {
   BORDER_WINDOW_STATE_BSP,
 };
 
+static inline bool color_style_gradient_animated(const struct color_style* style) {
+  return style->stype == COLOR_STYLE_GRADIENT
+         && style->gradient.anim_mode != GRADIENT_ANIM_NONE;
+}
+
 static inline bool settings_shimmer_enabled(const struct settings* settings) {
   return settings->shimmer_color_count >= 2
          || settings->inactive_shimmer_color_count >= 2;
+}
+
+static inline bool settings_continuous_animation_enabled(const struct settings* settings) {
+  return settings_shimmer_enabled(settings)
+         || (settings->active_window.layer_count > 0
+             && color_style_gradient_animated(&settings->active_window.layers[0]))
+         || (settings->inactive_window.layer_count > 0
+             && color_style_gradient_animated(&settings->inactive_window.layers[0]));
 }
 
 static inline float border_appearance_extent(const struct settings* settings,
@@ -403,6 +416,7 @@ struct border {
   float anim_alpha;
   float anim_stroke_width;
   CFTimeInterval shimmer_last_draw;
+  CFTimeInterval gradient_last_draw;
   float focus_level;
   // Non-NULL while a fade runs; all fades share the timer in windows.c.
   dispatch_source_t fade_timer;

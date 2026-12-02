@@ -126,6 +126,140 @@ static bool parse_gradient(struct color_style* style,
   return true;
 }
 
+// Modern gradient form: gradient(angle=45,0xAARRGGBB[@pos],...).
+// Missing positions are spread evenly across the stop list.
+static bool parse_gradient_modern(struct color_style* style, char* content, bool glow) {
+  struct gradient* gradient = &style->gradient;
+  memset(gradient, 0, sizeof(*gradient));
+  gradient->direction = TL_TO_BR;
+  bool angle_seen = false;
+
+  char* cursor = content;
+  char* part;
+  while ((part = strsep(&cursor, ","))) {
+    part = trim_whitespace(part);
+    if (!part || strlen(part) == 0) continue;
+    if (!angle_seen) {
+      if (strncmp(part, "angle=", 6) != 0) return false;
+      char* end = NULL;
+      float angle = strtof(part + 6, &end);
+      if (end == part + 6 || (end && *end != '\0') || !isfinite(angle)) return false;
+      gradient->angle = angle;
+      angle_seen = true;
+      continue;
+    }
+    if (gradient->stop_count >= GRADIENT_MAX_STOPS) return false;
+    uint32_t color = 0;
+    float position = -1.f;
+    int consumed = 0;
+    if (sscanf(part, "0x%x@%f%n", &color, &position, &consumed) == 2
+        && part[consumed] == '\0') {
+      position = fmaxf(0.f, fminf(position, 1.f));
+    } else if (sscanf(part, "0x%x%n", &color, &consumed) == 1
+               && part[consumed] == '\0') {
+      position = -1.f;
+    } else {
+      return false;
+    }
+    gradient->stops[gradient->stop_count++] =
+      (struct gradient_stop) { color, position };
+  }
+
+  if (!angle_seen || gradient->stop_count < 2) return false;
+
+  int count = gradient->stop_count;
+  for (int i = 0; i < count; ++i) {
+    float position = gradient->stops[i].position;
+    if (position < 0.f) position = (float)i / (float)(count - 1);
+    if (i > 0 && position < gradient->stops[i - 1].position)
+      position = gradient->stops[i - 1].position;
+    gradient->stops[i].position = position;
+  }
+
+  style->stype = COLOR_STYLE_GRADIENT;
+  style->glow = glow;
+  gradient->color1 = gradient->stops[0].color;
+  gradient->color2 = gradient->stops[count - 1].color;
+  return true;
+}
+
+// Copies the body of prefix(...) into out. The token must end with ')'.
+static bool parse_token_inner(const char* token,
+                              const char* prefix,
+                              char* out,
+                              size_t out_size) {
+  size_t length = strlen(token);
+  size_t prefix_length = strlen(prefix);
+  if (length <= prefix_length + 1
+      || strncmp(token, prefix, prefix_length) != 0
+      || token[length - 1] != ')') {
+    return false;
+  }
+  size_t inner_length = length - prefix_length - 1;
+  if (inner_length >= out_size) return false;
+  memcpy(out, token + prefix_length, inner_length);
+  out[inner_length] = '\0';
+  return true;
+}
+
+static bool parse_gradient_modern_token(struct color_style* style,
+                                        const char* token,
+                                        const char* prefix,
+                                        bool glow) {
+  char inner[SETTINGS_MAX_TOKEN_LENGTH + 1];
+  if (!parse_token_inner(token, prefix, inner, sizeof(inner))) return false;
+  return parse_gradient_modern(style, inner, glow);
+}
+
+// animate(gradient(...),cycle|spin[,seconds])
+static bool parse_gradient_animate(struct color_style* style,
+                                   const char* token,
+                                   const char* prefix,
+                                   bool glow) {
+  char inner[SETTINGS_MAX_TOKEN_LENGTH + 1];
+  if (!parse_token_inner(token, prefix, inner, sizeof(inner))) return false;
+  if (strncmp(inner, "gradient(", 9) != 0) return false;
+
+  int depth = 0;
+  char* close = NULL;
+  for (char* cursor = inner; *cursor; ++cursor) {
+    if (*cursor == '(') depth++;
+    else if (*cursor == ')' && --depth == 0) { close = cursor; break; }
+  }
+  if (!close) return false;
+
+  char saved = *close;
+  *close = '\0';
+  bool ok = parse_gradient_modern(style, inner + strlen("gradient("), glow);
+  *close = saved;
+  if (!ok) return false;
+
+  char* mode = close + 1;
+  if (*mode != ',') return false;
+  mode++;
+  mode = trim_whitespace(mode);
+  char* duration = strchr(mode, ',');
+  if (duration) {
+    *duration = '\0';
+    duration++;
+  }
+  if (strcmp(mode, "cycle") == 0) {
+    style->gradient.anim_mode = GRADIENT_ANIM_CYCLE;
+  } else if (strcmp(mode, "spin") == 0) {
+    style->gradient.anim_mode = GRADIENT_ANIM_SPIN;
+  } else {
+    return false;
+  }
+  style->gradient.anim_duration = 4.f;
+  if (duration) {
+    char* end = NULL;
+    float seconds = strtof(duration, &end);
+    if (end == duration || !isfinite(seconds) || seconds <= 0.f) return false;
+    style->gradient.anim_duration = seconds;
+  }
+  return true;
+}
+
 static bool parse_solid(struct color_style* style,
                         const char* token,
                         const char* format,
@@ -187,6 +321,23 @@ static bool parse_color_style(struct color_style* style, const char* token) {
       || parse_solid(style, token, "glow(0x%x)%n", true)
       || parse_solid(style, token, "0x%x%n", false)) {
     return true;
+  }
+
+  if (strncmp(token, "animate(", 8) == 0) {
+    return parse_gradient_animate(style, token, "animate(", false);
+  }
+  if (strncmp(token, "gradient(", 9) == 0) {
+    return parse_gradient_modern_token(style, token, "gradient(", false);
+  }
+  if (strncmp(token, "glow(", 5) == 0) {
+    char inner[SETTINGS_MAX_TOKEN_LENGTH + 1];
+    if (!parse_token_inner(token, "glow(", inner, sizeof(inner))) return false;
+    if (str_starts_with(inner, "animate(")) {
+      return parse_gradient_animate(style, inner, "animate(", true);
+    }
+    if (str_starts_with(inner, "gradient(")) {
+      return parse_gradient_modern_token(style, inner, "gradient(", true);
+    }
   }
 
   return false;

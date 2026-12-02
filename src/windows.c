@@ -586,7 +586,7 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
           else border->focused = (wid == windows_active_window_id(cid));
           border_invalidate_props(border);
           border_update(border, false);
-          if (windows_border_shimmer_enabled(border)) animation_start_ticker();
+          if (settings_continuous_animation_enabled(border_get_settings(border))) animation_start_ticker();
           windows_update_notifications(windows);
         }
       }
@@ -897,7 +897,7 @@ static bool windows_window_focus_with_mouse_state(struct table* windows,
         }
 
         if (border->target_wid == wid) found_window = true;
-        if (windows_border_shimmer_enabled(border)) shimmer_enabled = true;
+        if (settings_continuous_animation_enabled(border_get_settings(border))) shimmer_enabled = true;
       }
       bucket = bucket->next;
     }

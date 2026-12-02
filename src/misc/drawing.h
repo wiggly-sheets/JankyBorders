@@ -2,11 +2,64 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
 
+#define GRADIENT_MAX_STOPS 16
+
+static inline uint32_t colors_lerp(uint32_t from, uint32_t to, float t);
+
+enum gradient_animation {
+  GRADIENT_ANIM_NONE = 0,
+  GRADIENT_ANIM_CYCLE,
+  GRADIENT_ANIM_SPIN,
+};
+
+struct gradient_stop {
+  uint32_t color;
+  float position;
+};
+
 struct gradient {
+  // Legacy direction pairs used by gradient(top_left=...,bottom_right=...).
   enum { TL_TO_BR, TR_TO_BL } direction;
   uint32_t color1;
   uint32_t color2;
+  // Multi-stop/angle form used by gradient(angle=...,0x...).
+  float angle;
+  uint8_t stop_count;
+  struct gradient_stop stops[GRADIENT_MAX_STOPS];
+  uint8_t anim_mode;
+  float anim_duration;
 };
+
+static inline int gradient_count(const struct gradient* gradient) {
+  return gradient->stop_count >= 2 ? gradient->stop_count : 2;
+}
+
+static inline uint32_t gradient_stop_color(const struct gradient* gradient, int index) {
+  if (gradient->stop_count >= 2) return gradient->stops[index].color;
+  return index == 0 ? gradient->color1 : gradient->color2;
+}
+
+static inline float gradient_stop_position(const struct gradient* gradient, int index) {
+  if (gradient->stop_count >= 2) return gradient->stops[index].position;
+  return index == 0 ? 0.f : 1.f;
+}
+
+static inline uint32_t gradient_color_at(const struct gradient* gradient, float t) {
+  t = fmaxf(0.f, fminf(t, 1.f));
+  int count = gradient_count(gradient);
+  for (int i = 1; i < count; ++i) {
+    float previous = gradient_stop_position(gradient, i - 1);
+    float current = gradient_stop_position(gradient, i);
+    if (t <= current) {
+      float span = current - previous;
+      float local = span > 0.f ? (t - previous) / span : 0.f;
+      return colors_lerp(gradient_stop_color(gradient, i - 1),
+                         gradient_stop_color(gradient, i),
+                         local);
+    }
+  }
+  return gradient_stop_color(gradient, count - 1);
+}
 
 static inline void colors_from_hex(uint32_t hex, float* a, float* r, float* g, float* b) {
   *a = ((hex >> 24) & 0xff) / 255.f;
@@ -33,6 +86,45 @@ static inline uint32_t colors_lerp(uint32_t from, uint32_t to, float t) {
   uint32_t ir = (uint32_t)lroundf(fmaxf(0.f, fminf(r * 255.f, 255.f)));
   uint32_t ig = (uint32_t)lroundf(fmaxf(0.f, fminf(g * 255.f, 255.f)));
   uint32_t ib = (uint32_t)lroundf(fmaxf(0.f, fminf(b * 255.f, 255.f)));
+  return (ia << 24) | (ir << 16) | (ig << 8) | ib;
+}
+
+static inline uint32_t colors_rotate_hue(uint32_t color, float shift) {
+  float a, r, g, b;
+  colors_from_hex(color, &a, &r, &g, &b);
+  float max = fmaxf(r, fmaxf(g, b));
+  float min = fminf(r, fminf(g, b));
+  float delta = max - min;
+  float h = 0.f;
+  if (delta > 0.f) {
+    if (max == r) h = fmodf((g - b) / delta, 6.f);
+    else if (max == g) h = (b - r) / delta + 2.f;
+    else h = (r - g) / delta + 4.f;
+    h /= 6.f;
+  }
+  h = fmodf(h + shift, 1.f);
+  if (h < 0.f) h += 1.f;
+  float s = max > 0.f ? delta / max : 0.f;
+  float v = max;
+  float sector = h * 6.f;
+  int i = (int)floorf(sector);
+  float f = sector - (float)i;
+  float p = v * (1.f - s);
+  float q = v * (1.f - s * f);
+  float u = v * (1.f - s * (1.f - f));
+  float rr, gg, bb;
+  switch (i % 6) {
+  case 0: rr = v; gg = u; bb = p; break;
+  case 1: rr = q; gg = v; bb = p; break;
+  case 2: rr = p; gg = v; bb = u; break;
+  case 3: rr = p; gg = q; bb = v; break;
+  case 4: rr = u; gg = p; bb = v; break;
+  default: rr = v; gg = p; bb = q; break;
+  }
+  uint32_t ia = (uint32_t)lroundf(fmaxf(0.f, fminf(a * 255.f, 255.f)));
+  uint32_t ir = (uint32_t)lroundf(fmaxf(0.f, fminf(rr * 255.f, 255.f)));
+  uint32_t ig = (uint32_t)lroundf(fmaxf(0.f, fminf(gg * 255.f, 255.f)));
+  uint32_t ib = (uint32_t)lroundf(fmaxf(0.f, fminf(bb * 255.f, 255.f)));
   return (ia << 24) | (ir << 16) | (ig << 8) | ib;
 }
 
@@ -119,34 +211,45 @@ static inline void drawing_draw_filled_path(CGContextRef context, CGPathRef path
 }
 
 static inline CGGradientRef drawing_create_gradient(const struct gradient* gradient, CGAffineTransform trans, CGPoint direction[2]) {
-  float a1, a2, r1, r2, g1, g2, b1, b2;
-  colors_from_hex(gradient->color1, &a1, &r1, &g1, &b1);
-  colors_from_hex(gradient->color2, &a2, &r2, &g2, &b2);
-  CGColorRef c[] = { CGColorCreateSRGB(r1, g1, b1, a1),
-                     CGColorCreateSRGB(r2, g2, b2, a2) };
-  if (!c[0] || !c[1]) {
-    if (c[0]) CGColorRelease(c[0]);
-    if (c[1]) CGColorRelease(c[1]);
-    return NULL;
+  int count = gradient_count(gradient);
+  CGColorRef colors[GRADIENT_MAX_STOPS];
+  CGFloat positions[GRADIENT_MAX_STOPS];
+  for (int i = 0; i < count; ++i) {
+    float a, r, g, b;
+    colors_from_hex(gradient_stop_color(gradient, i), &a, &r, &g, &b);
+    colors[i] = CGColorCreateSRGB(r, g, b, a);
+    positions[i] = gradient_stop_position(gradient, i);
+    if (!colors[i]) {
+      for (int j = 0; j < i; ++j) CGColorRelease(colors[j]);
+      return NULL;
+    }
   }
   CFArrayRef cfc = CFArrayCreate(NULL,
-                                 (const void **)c,
-                                 2,
+                                 (const void **)colors,
+                                 count,
                                  &kCFTypeArrayCallBacks);
   if (!cfc) {
-    CGColorRelease(c[0]);
-    CGColorRelease(c[1]);
+    for (int i = 0; i < count; ++i) CGColorRelease(colors[i]);
     return NULL;
   }
-  CGGradientRef result = CGGradientCreateWithColors(NULL, cfc, NULL);
+  CGGradientRef result = CGGradientCreateWithColors(NULL, cfc, positions);
   CFRelease(cfc);
-  CGColorRelease(c[0]);
-  CGColorRelease(c[1]);
-  direction[0] = CGPointMake(0, 1);
-  direction[1] = CGPointMake(1, 0);
-  if (gradient->direction == TR_TO_BL) {
-    direction[0] = CGPointMake(1, 1);
-    direction[1] = CGPointZero;
+  for (int i = 0; i < count; ++i) CGColorRelease(colors[i]);
+
+  if (gradient->stop_count >= 2) {
+    // Degrees counter-clockwise from left-to-right, in the unflipped context.
+    float radians = gradient->angle * 3.14159265358979f / 180.f;
+    CGPoint center = CGPointMake(0.5f, 0.5f);
+    CGPoint half = CGPointMake(cosf(radians) * 0.5f, sinf(radians) * 0.5f);
+    direction[0] = CGPointMake(center.x - half.x, center.y - half.y);
+    direction[1] = CGPointMake(center.x + half.x, center.y + half.y);
+  } else {
+    direction[0] = CGPointMake(0, 1);
+    direction[1] = CGPointMake(1, 0);
+    if (gradient->direction == TR_TO_BL) {
+      direction[0] = CGPointMake(1, 1);
+      direction[1] = CGPointZero;
+    }
   }
   direction[0] = CGPointApplyAffineTransform(direction[0], trans);
   direction[1] = CGPointApplyAffineTransform(direction[1], trans);

@@ -9,6 +9,7 @@ extern struct table g_windows;
 
 #define ANIMATION_FPS 60.0
 #define SHIMMER_MAX_FPS 120.0
+#define GRADIENT_ANIMATION_FPS 30.0
 
 static CFRunLoopTimerRef g_anim_timer = NULL;
 
@@ -18,6 +19,16 @@ static bool animation_border_shimmer_enabled(
   return border->focused
          ? settings->shimmer_color_count >= 2
          : settings->inactive_shimmer_color_count >= 2;
+}
+
+static bool animation_border_gradient_enabled(
+    const struct border* border,
+    const struct settings* settings) {
+  const struct border_appearance* appearance = border->focused
+                                               ? &settings->active_window
+                                               : &settings->inactive_window;
+  return appearance->layer_count > 0
+         && color_style_gradient_animated(&appearance->layers[0]);
 }
 
 static double animation_required_fps(void) {
@@ -33,6 +44,9 @@ static double animation_required_fps(void) {
           && isfinite(settings->shimmer_fps)
           && settings->shimmer_fps > 0.0f) {
         fps = fmax(fps, fmin(settings->shimmer_fps, SHIMMER_MAX_FPS));
+      }
+      if (settings && animation_border_gradient_enabled(border, settings)) {
+        fps = fmax(fps, GRADIENT_ANIMATION_FPS);
       }
       bucket = bucket->next;
     }
@@ -107,6 +121,15 @@ static void animation_tick_callback(CFRunLoopTimerRef timer, void* info) {
         float interval = 1.0f / settings->shimmer_fps;
         if (now - border->shimmer_last_draw >= interval) {
           border->shimmer_last_draw = now;
+          border->needs_redraw = true;
+          border_update(border, false);
+        }
+        any_animating = true;
+      }
+      if (settings && animation_border_gradient_enabled(border, settings)) {
+        float interval = 1.0f / GRADIENT_ANIMATION_FPS;
+        if (now - border->gradient_last_draw >= interval) {
+          border->gradient_last_draw = now;
           border->needs_redraw = true;
           border_update(border, false);
         }

@@ -89,6 +89,8 @@ borders \
 ### Gradients and glow
 
 - `gradient(top_left=...,top_right=...,bottom_left=...,bottom_right=...)` blends colors across the border
+- `gradient(angle=45,0xAARRGGBB,0xAARRGGBB@0.5,...)` takes any angle and up to 16 stops; `@position` is optional
+- `animate(gradient(...),spin,4)` rotates the angle, `cycle` shifts the hues; the last value is seconds per turn
 - `glow(color)` adds an outer glow
 - `multi(left=...,top=...,right=...,bottom=...)` colors every edge separately
 - `glow(gradient(...))` glows in the border's own gradient colors, not one blended average

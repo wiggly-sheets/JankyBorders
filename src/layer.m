@@ -172,9 +172,20 @@ struct layer_border {
 static bool layer_color_equal(const struct color_style* a, const struct color_style* b) {
   if (a->stype != b->stype || a->glow != b->glow) return false;
   if (a->stype == COLOR_STYLE_GRADIENT) {
-    return a->gradient.direction == b->gradient.direction
-        && a->gradient.color1 == b->gradient.color1
-        && a->gradient.color2 == b->gradient.color2;
+    if (a->gradient.direction != b->gradient.direction
+        || a->gradient.color1 != b->gradient.color1
+        || a->gradient.color2 != b->gradient.color2
+        || a->gradient.stop_count != b->gradient.stop_count
+        || a->gradient.angle != b->gradient.angle) {
+      return false;
+    }
+    for (int i = 0; i < a->gradient.stop_count; ++i) {
+      if (a->gradient.stops[i].color != b->gradient.stops[i].color
+          || a->gradient.stops[i].position != b->gradient.stops[i].position) {
+        return false;
+      }
+    }
+    return true;
   }
   return a->color == b->color;
 }
@@ -256,21 +267,31 @@ static bool layer_art_build(struct layer_art* art, const struct layer_style* sty
 }
 
 static void layer_gradient_apply(CAGradientLayer* layer, const struct gradient* spec) {
-  float a1, r1, g1, b1, a2, r2, g2, b2;
-  colors_from_hex(spec->color1, &a1, &r1, &g1, &b1);
-  colors_from_hex(spec->color2, &a2, &r2, &g2, &b2);
-
-  CGColorRef first = CGColorCreateSRGB(r1, g1, b1, a1);
-  CGColorRef second = CGColorCreateSRGB(r2, g2, b2, a2);
-  if (first && second) {
-    layer.colors = [NSArray arrayWithObjects:(id)first, (id)second, nil];
+  int count = gradient_count(spec);
+  NSMutableArray* colors = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+  NSMutableArray* locations = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+  for (int i = 0; i < count; ++i) {
+    float a, r, g, b;
+    colors_from_hex(gradient_stop_color(spec, i), &a, &r, &g, &b);
+    CGColorRef color = CGColorCreateSRGB(r, g, b, a);
+    if (color) {
+      [colors addObject:(id)color];
+      [locations addObject:@(gradient_stop_position(spec, i))];
+      CGColorRelease(color);
+    }
   }
-  if (first) CGColorRelease(first);
-  if (second) CGColorRelease(second);
+  layer.colors = colors;
+  layer.locations = locations;
 
   // Unflipped like the window context, so the same corners as in
   // drawing_create_gradient
-  if (spec->direction == TR_TO_BL) {
+  if (spec->stop_count >= 2) {
+    float radians = spec->angle * 3.14159265358979f / 180.f;
+    CGPoint center = CGPointMake(0.5f, 0.5f);
+    CGPoint half = CGPointMake(cosf(radians) * 0.5f, sinf(radians) * 0.5f);
+    layer.startPoint = CGPointMake(center.x - half.x, center.y - half.y);
+    layer.endPoint = CGPointMake(center.x + half.x, center.y + half.y);
+  } else if (spec->direction == TR_TO_BL) {
     layer.startPoint = CGPointMake(1.f, 1.f);
     layer.endPoint = CGPointMake(0.f, 0.f);
   } else {

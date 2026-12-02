@@ -606,7 +606,7 @@ void border_adaptive_fallback_colors(
     if (style->stype == COLOR_STYLE_SOLID) {
       color = style->color;
     } else if (style->stype == COLOR_STYLE_GRADIENT) {
-      color = colors_lerp(style->gradient.color1, style->gradient.color2, 0.5f);
+      color = gradient_color_at(&style->gradient, 0.5f);
     } else {
       color = style->multi.left;
     }
@@ -629,20 +629,10 @@ void border_adaptive_fallback_colors(
   // Sample the gradient where each edge's midpoint falls.
   float right = style->gradient.direction == TL_TO_BR ? 0.75f : 0.25f;
   float left = 1.0f - right;
-  colors[ADAPTIVE_COLOR_SIDE_TOP] = colors_lerp(style->gradient.color1,
-                                                style->gradient.color2,
-                                                style->gradient.direction
-                                                == TL_TO_BR
-                                                ? 0.25f : 0.25f);
-  colors[ADAPTIVE_COLOR_SIDE_BOTTOM] = colors_lerp(style->gradient.color1,
-                                                   style->gradient.color2,
-                                                   0.75f);
-  colors[ADAPTIVE_COLOR_SIDE_RIGHT] = colors_lerp(style->gradient.color1,
-                                                  style->gradient.color2,
-                                                  right);
-  colors[ADAPTIVE_COLOR_SIDE_LEFT] = colors_lerp(style->gradient.color1,
-                                                 style->gradient.color2,
-                                                 left);
+  colors[ADAPTIVE_COLOR_SIDE_TOP] = gradient_color_at(&style->gradient, 0.25f);
+  colors[ADAPTIVE_COLOR_SIDE_BOTTOM] = gradient_color_at(&style->gradient, 0.75f);
+  colors[ADAPTIVE_COLOR_SIDE_RIGHT] = gradient_color_at(&style->gradient, right);
+  colors[ADAPTIVE_COLOR_SIDE_LEFT] = gradient_color_at(&style->gradient, left);
 }
 
 static void border_fade_style(struct border* border,
@@ -660,13 +650,49 @@ static void border_fade_style(struct border* border,
   } else if (layer->stype == COLOR_STYLE_GRADIENT
              && inactive_layer.stype == COLOR_STYLE_GRADIENT
              && active_layer.stype == COLOR_STYLE_GRADIENT) {
-    layer->gradient.color1 = colors_lerp(inactive_layer.gradient.color1,
-                                         active_layer.gradient.color1,
-                                         t);
-    layer->gradient.color2 = colors_lerp(inactive_layer.gradient.color2,
-                                         active_layer.gradient.color2,
-                                         t);
+    if (active_layer.gradient.stop_count >= 2
+        && active_layer.gradient.stop_count
+           == inactive_layer.gradient.stop_count) {
+      int count = active_layer.gradient.stop_count;
+      for (int i = 0; i < count; ++i) {
+        layer->gradient.stops[i].color =
+          colors_lerp(inactive_layer.gradient.stops[i].color,
+                      active_layer.gradient.stops[i].color,
+                      t);
+      }
+      layer->gradient.angle = active_layer.gradient.angle;
+    } else {
+      layer->gradient.color1 = colors_lerp(inactive_layer.gradient.color1,
+                                           active_layer.gradient.color1,
+                                           t);
+      layer->gradient.color2 = colors_lerp(inactive_layer.gradient.color2,
+                                           active_layer.gradient.color2,
+                                           t);
+    }
     layer->glow = inactive_layer.glow || active_layer.glow;
+  }
+}
+
+static void border_apply_gradient_animation(struct color_style* style) {
+  if (style->stype != COLOR_STYLE_GRADIENT) return;
+  struct gradient* gradient = &style->gradient;
+  if (gradient->anim_mode == GRADIENT_ANIM_NONE) return;
+
+  float duration = gradient->anim_duration > 0.f
+                   ? gradient->anim_duration : 4.f;
+  float phase = (float)fmod(CACurrentMediaTime(), duration) / duration;
+  if (gradient->anim_mode == GRADIENT_ANIM_SPIN) {
+    gradient->angle = fmodf(gradient->angle + phase * 360.f, 360.f);
+    return;
+  }
+  if (gradient->stop_count >= 2) {
+    for (int i = 0; i < gradient->stop_count; ++i) {
+      gradient->stops[i].color =
+        colors_rotate_hue(gradient->stops[i].color, phase);
+    }
+  } else {
+    gradient->color1 = colors_rotate_hue(gradient->color1, phase);
+    gradient->color2 = colors_rotate_hue(gradient->color2, phase);
   }
 }
 
@@ -754,6 +780,7 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
     color_style.multi.bottom = sides[ADAPTIVE_COLOR_SIDE_BOTTOM];
     color_style.multi.left = sides[ADAPTIVE_COLOR_SIDE_LEFT];
   }
+  border_apply_gradient_animation(&color_style);
   float base_extent = border_appearance_extent(settings, border->focused);
   float effective_extent = border->animating
                            && (border->anim_mode & ANIM_PULSE)
@@ -1002,7 +1029,7 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
   if (settings->show_background) return false;
   if (settings->border_style != BORDER_STYLE_ROUND
       && settings->border_style != BORDER_STYLE_ROUND_UNIFORM) return false;
-  if (settings_shimmer_enabled(settings)) return false;
+  if (settings_continuous_animation_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
   if (border->window_state == BORDER_WINDOW_STATE_STACK
       && settings->stack_color_override) return false;
@@ -1116,7 +1143,7 @@ static bool border_layer_style_expressible(struct border* border, struct setting
   // Auto position insets individual edges, which the cached layer art cannot.
   if (settings->border_position == BORDER_POSITION_AUTO) return false;
   if (adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
-  if (settings_shimmer_enabled(settings)) return false;
+  if (settings_continuous_animation_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
   if (border->window_state == BORDER_WINDOW_STATE_STACK
       && settings->stack_color_override) return false;

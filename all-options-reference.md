@@ -96,6 +96,17 @@ ordinary border color:
 glow(0xAARRGGBB)
 gradient(top_left=0xAARRGGBB,bottom_right=0xAARRGGBB)
 gradient(top_right=0xAARRGGBB,bottom_left=0xAARRGGBB)
+gradient(angle=45,0xAARRGGBB,0xAARRGGBB@0.5,...)   # up to 16 stops
+animate(gradient(angle=0,0xAARRGGBB,0xAARRGGBB),spin,4)
+animate(gradient(...),cycle,4)
+```
+
+Angles are degrees counter-clockwise from left-to-right, so 90 runs bottom-to-top.
+`spin` rotates the angle and `cycle` rotates the hues; the optional last number
+is seconds per turn (default 4). Animated gradients use the CoreGraphics
+renderer and redraw at 30 fps.
+
+```
 glow(gradient(top_left=0xAARRGGBB,bottom_right=0xAARRGGBB))
 glow(gradient(top_right=0xAARRGGBB,bottom_left=0xAARRGGBB))
 ```
