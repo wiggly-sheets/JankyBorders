@@ -1,7 +1,10 @@
 .DS_Store
 bin
+release
 .cache
 compile_commands.json
 *.wiki
 *.sh
+!scripts/changelog.sh
+!scripts/release.sh
 /*.plist

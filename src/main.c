@@ -18,9 +18,12 @@
 #define HELP_OPT_LONG "--help"
 #define HELP_OPT_SHRT "-h"
 
+// The release build passes the tag version with -D flags.
+#ifndef MAJOR
 #define MAJOR 2
 #define MINOR 1
 #define PATCH 4
+#endif
 
 // Resolved via dlsym because of availability
 CFArrayRef (* JBSLSWindowIteratorGetCornerRadii)(CFTypeRef) = NULL;

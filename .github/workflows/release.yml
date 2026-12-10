@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,55 +16,67 @@ jobs:
   release:
     runs-on: macos-26
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # The changelog compares against the previous tag, so it needs tags and history.
+          # The changelog needs tags and history.
           fetch-depth: 0
 
-      - name: Build per-architecture binaries
+      - name: Resolve the version
+        id: version
         run: |
-          for arch in arm64 x86_64; do
-            make clean
-            make CFLAGS="-std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED -arch ${arch}"
-            ./bin/borders --version
-          done
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "error: $GITHUB_REF_NAME is not a version tag" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Verify
+      - name: Check the tag is on the default branch
+        run: |
+          branch="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
+          branch="${branch#origin/}"
+          git fetch --quiet origin "$branch"
+          git merge-base --is-ancestor HEAD "origin/$branch"
+
+      - name: Test
         run: make test
 
-      - name: Package
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          for arch in arm64 x86_64; do
-            make clean
-            make CFLAGS="-std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED -arch ${arch}"
-            # -n keeps the archive nameless. gunzip -N (Homebrew) would otherwise
-            # restore the stored name "borders" and the .gz filename would be lost.
-            gzip -n -c bin/borders > "borders-${version}-${arch}-macos.gz"
-          done
-          shasum -a 256 borders-*-macos.gz > checksums.txt
-          cat checksums.txt
+      - name: Build the release artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make release-artifacts VERSION="$VERSION"
 
-      - name: Generate changelog
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          {
-            printf '# borders %s\n\n' "${version}"
-            ./scripts/changelog "${GITHUB_REF_NAME}"
-            printf '\n---\n\nSeparate Apple Silicon and Intel builds. Install with: brew install wiggly-sheets/homebrew-tap/borders\n'
-          } > CHANGELOG.md
-          cat CHANGELOG.md
+      - name: Verify the release artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make verify VERSION="$VERSION"
 
-      - name: Publish release
+      - name: Write the release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./scripts/changelog.sh notes "$VERSION" > notes.md
+          printf '\nThe whole history is in [CHANGELOG.md](CHANGELOG.md), attached to this release.\n' >> notes.md
+          printf '\n## Checksums\n\n```\n' >> notes.md
+          cat release/checksums.txt >> notes.md
+          printf '```\n' >> notes.md
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "${GITHUB_REF_NAME}" \
-            "borders-${version}-arm64-macos.gz" \
-            "borders-${version}-x86_64-macos.gz" \
-            checksums.txt \
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" \
+            "release/borders-${VERSION}-arm64-macos.gz" \
+            "release/borders-${VERSION}-x86_64-macos.gz" \
+            release/checksums.txt \
+            CHANGELOG.md \
             --verify-tag \
-            --title "borders ${version}" \
-            --notes-file CHANGELOG.md
+            --title "borders $VERSION" \
+            --notes-file notes.md \
+            "${flags[@]}"

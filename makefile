@@ -1,11 +1,30 @@
+SHELL := /bin/bash
+
 CC = clang
 FILES = src/main.c src/parse.c src/mach.c src/hashtable.c src/events.c src/windows.c src/border.c src/animation.c src/layer.m src/adaptive_color.c src/screen_capture.c src/edge_sampler.m
 DEPS = $(wildcard src/*.h src/misc/*.h)
 LIBS = -framework AppKit -framework CoreVideo -framework QuartzCore -framework ScreenCaptureKit -F/System/Library/PrivateFrameworks/ -framework SkyLight
 
+VERSION ?=
+ARCH ?=
+REMOTE ?= origin
+INSTALL_DIR ?= $(HOME)/.local/bin
+RELDIR = release
+
+# A release passes VERSION=2.1.4. The defines win over the defaults in
+# src/main.c, so the binary prints the tag version and nothing else.
+version_core  = $(firstword $(subst -, ,$(VERSION)))
+version_major = $(word 1,$(subst ., ,$(version_core)))
+version_minor = $(word 2,$(subst ., ,$(version_core)))
+version_patch = $(word 3,$(subst ., ,$(version_core)))
+VERSION_DEFS  = $(if $(VERSION),-DMAJOR=$(version_major) -DMINOR=$(version_minor) -DPATCH=$(version_patch))
+ARCH_FLAGS    = $(if $(ARCH),-arch $(ARCH))
+
+.DEFAULT_GOAL := help
+
 CFLAGS ?= -std=c99 -O3 -g
-# Caller-supplied CFLAGS must not drop adaptive color.
-override CFLAGS += -DADAPTIVE_COLOR_ENABLED
+# Caller-supplied CFLAGS must not drop adaptive color or the release stamp.
+override CFLAGS += -DADAPTIVE_COLOR_ENABLED $(ARCH_FLAGS) $(VERSION_DEFS)
 DEBUG_CFLAGS ?= -std=c99 -O0 -g -DDEBUG
 # Caller-supplied DEBUG_CFLAGS must not drop adaptive color either.
 override DEBUG_CFLAGS += -DADAPTIVE_COLOR_ENABLED
@@ -32,9 +51,38 @@ TEST_BINS = \
 	$(TEST_BIN_DIR)/renderer-swap \
 	$(TEST_BIN_DIR)/adaptive-color
 
-.PHONY: all debug test asan check clean install-service update-service service-start service-stop service-restart service-status uninstall-service $(TEST_BINS)
+.PHONY: help all build install run test asan check debug 				release-artifacts release-notes release verify _require_version 				install-service update-service service-start service-stop 				service-restart service-status uninstall-service $(TEST_BINS)
 
-all: bin/borders
+help:
+	@printf '%s\n' \
+		'JankyBorders' \
+		'' \
+		'  make build                       build borders for the host architecture' \
+		'  make install                     install the binary into $(INSTALL_DIR)' \
+		'  make run                         install and launch borders' \
+		'  make test                        check the changelog and run the tests' \
+		'  make check                       syntax-check the sources' \
+		'  make debug                       build an unoptimized debug binary' \
+		'  make asan                        run the tests under ASan and UBSan' \
+		'' \
+		'  make install-service             install the launchd service' \
+		'  make update-service              update the installed binary and plist' \
+		'  make service-start               start the launchd service' \
+		'  make service-stop                stop the launchd service' \
+		'  make service-restart             restart the launchd service' \
+		'  make service-status              print the launchd service status' \
+		'  make uninstall-service           remove the launchd service' \
+		'' \
+		'  make release-artifacts VERSION=2.1.4   build the release archives into release/' \
+		'  make verify VERSION=2.1.4              check the archives and the reported version' \
+		'  make release-notes VERSION=2.1.4       print the changelog section' \
+		'  make release VERSION=2.1.4             changelog bump, test, build, commit, tag' \
+		'' \
+		'  make clean                       remove bin/ and release/'
+
+all: build
+
+build: bin/borders
 
 bin/borders: $(FILES) $(DEPS) | bin
 	$(CC) $(CFLAGS) $(FILES) -o $@ $(LIBS)
@@ -45,6 +93,7 @@ bin/debug: $(FILES) $(DEPS) | bin
 	$(CC) $(DEBUG_CFLAGS) $(FILES) -o $@ $(LIBS)
 
 test: $(TEST_BINS)
+	./scripts/changelog.sh check
 	@for test_binary in $(TEST_BINS); do $$test_binary || exit 1; done
 
 asan: TEST_CFLAGS += $(SANITIZER_FLAGS)
@@ -129,5 +178,57 @@ bin:
 $(TEST_BIN_DIR): | bin
 	mkdir -p $@
 
-clean:
+_require_version:
+	@if [ -z "$(VERSION)" ]; then \
+		echo "error: $(MAKECMDGOALS) needs a version, for example: make $(MAKECMDGOALS) VERSION=1.2.3" >&2; \
+		exit 1; \
+	fi
+
+release-artifacts: _require_version
+	rm -rf $(RELDIR)
+	mkdir -p $(RELDIR)
 	rm -rf bin
+	$(MAKE) build ARCH=arm64 VERSION=$(VERSION)
+	gzip -n -c bin/borders > $(RELDIR)/borders-$(version_core)-arm64-macos.gz
+	rm -rf bin
+	$(MAKE) build ARCH=x86_64 VERSION=$(VERSION)
+	gzip -n -c bin/borders > $(RELDIR)/borders-$(version_core)-x86_64-macos.gz
+	cd $(RELDIR) && shasum -a 256 borders-*-macos.gz > checksums.txt
+	cd $(RELDIR) && shasum -a 256 -c checksums.txt
+	@cat $(RELDIR)/checksums.txt
+
+verify: _require_version
+	@set -e; \
+	cd $(RELDIR); \
+	shasum -a 256 -c checksums.txt; \
+	for arch in arm64 x86_64; do \
+		tmp=$$(mktemp -d); \
+		gunzip -c "borders-$(version_core)-$$arch-macos.gz" > "$$tmp/borders"; \
+		chmod 0555 "$$tmp/borders"; \
+		got=$$(lipo -archs "$$tmp/borders"); \
+		if [ "$$got" != "$$arch" ]; then \
+			echo "error: $$arch archive holds $$got" >&2; exit 1; \
+		fi; \
+		reported=$$("$$tmp/borders" --version); \
+		if [ "$$reported" != "borders-v$(version_core)" ]; then \
+			echo "error: the artifact reports $$reported, expected borders-v$(version_core)" >&2; exit 1; \
+		fi; \
+		rm -rf "$$tmp"; \
+		echo "verified $$arch $$reported"; \
+	done
+
+install: build
+	install -d "$(INSTALL_DIR)"
+	install -m 0555 bin/borders "$(INSTALL_DIR)/borders"
+
+run: install
+	"$(INSTALL_DIR)/borders"
+
+release-notes: _require_version
+	@./scripts/changelog.sh notes "$(VERSION)"
+
+release: _require_version
+	APP_NAME="borders" REMOTE="$(REMOTE)" ./scripts/release.sh "$(VERSION)"
+
+clean:
+	rm -rf bin $(RELDIR)

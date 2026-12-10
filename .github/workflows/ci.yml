@@ -32,7 +32,7 @@ jobs:
           diff -u /tmp/borders.1.committed /tmp/borders.1.generated
 
       - name: Build
-        run: make clean && make
+        run: make clean && make build
 
       - name: Debug build
         run: make debug
