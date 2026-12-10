@@ -134,10 +134,14 @@ API, thereby being faster than comparable tools.
 	surface use; _inactive_color_ has no visible effect. _off_ is default.
 
 *adaptive_color=<off|active|focus>*
-	Colors the focused border from the pixels behind each edge. _active_ picks
-	black or white per edge; _focus_ picks one accent color for the whole
-	border. Requires Screen Recording permission and is ignored for
-	_apply-to_ windows. _off_ is default.
+	Colors the focused border from the pixels behind each edge: the display is
+	captured with the window excluded, and the frame region behind it is
+	sampled. Parts of the frame outside the display are not sampled and keep
+	the fallback color; if no display intersects the window, sampling falls
+	back to the window's own pixels. _active_ picks black or white per edge;
+	_focus_ picks one accent color for the whole border. Requires Screen
+	Recording permission and is ignored for _apply-to_ windows and double
+	borders. _off_ is default.
 
 *hide_single_window=<boolean>*
 	If set to _on_, borders are hidden on a Space that has only one window, and

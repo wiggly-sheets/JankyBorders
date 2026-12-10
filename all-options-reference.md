@@ -83,8 +83,8 @@ inner width + transparent gap + outer width
 
 Backing-window sizing uses the larger of the focused and unfocused extents.
 That prevents clipping when only one focus state uses a double color. See the
-local extent helpers in [`border.h`](../src/border.h) and the double-layer
-renderer in [`border.c`](../src/border.c).
+local extent helpers in [`border.h`](src/border.h) and the double-layer
+renderer in [`border.c`](src/border.c).
 
 #### Per-layer color styles
 
@@ -140,8 +140,8 @@ no automatic outer wrapper, so `glow(double(...))` is invalid; use
 - A double wrapper cannot be used as a background color.
 
 These rules are enforced by the local parsers in
-[`parse.c`](../src/parse.c) and covered by
-[`color_style_test.c`](../tests/color_style_test.c).
+[`parse.c`](src/parse.c) and covered by
+[`color_style_test.c`](tests/color_style_test.c).
 
 #### Interaction with other settings
 
@@ -189,9 +189,9 @@ glow uses the gradient color at the same position, so a red-to-blue border
 glows red on its red side and blue on its blue side instead of one blended
 average. Rendering supports round, square, and uniform border geometry.
 The parser requires the complete expression and rejects trailing text without
-replacing the previous color; see [`parse.c`](../src/parse.c),
-[`border.c`](../src/border.c), and
-[`color_style_test.c`](../tests/color_style_test.c).
+replacing the previous color; see [`parse.c`](src/parse.c),
+[`border.c`](src/border.c), and
+[`color_style_test.c`](tests/color_style_test.c).
 
 This nesting is border-only. Background colors accept one solid color and
 reject gradients and glow wrappers. The focus-animation `ramp` mode can be
@@ -199,11 +199,14 @@ combined with a glow-gradient and animates the strength of its glow.
 
 ### Adaptive border color
 
-`adaptive_color=active` samples the pixels behind the focused window and picks
-black or white per edge. `adaptive_color=focus` picks one accent color for the
-whole border. Sampling happens after focus, resize, unhide, and Space changes,
-with debouncing, a minimum interval between captures, and one retry for
-transient failures.
+`adaptive_color=active` samples the pixels behind the focused window — the
+display is captured with that window excluded — and picks black or white per
+edge. `adaptive_color=focus` picks one accent color for the whole border.
+Parts of the frame outside the display are not sampled, so those edges keep
+the fallback color; if no display intersects the window, sampling falls back
+to the window's own pixels. Sampling happens after focus, resize, unhide,
+and Space changes, with debouncing, a minimum interval between captures,
+and one retry for transient failures.
 
 ```bash
 borders adaptive_color=active
@@ -215,7 +218,7 @@ Requirements and limits:
 - Screen Recording permission for whatever process runs `borders`
 - focused border only; inactive borders keep the configured colors
 - glow is disabled while the adaptive override is active
-- not applied to `apply-to` overrides
+- not applied to `apply-to` overrides or double borders
 - forces the CoreGraphics renderer, because per-edge colors are not expressible
   in the cached layer art
 
@@ -279,9 +282,9 @@ Easing changes slide motion only; fade, ramp, and pulse retain their own fixed
 progress curves. `animation=none` cannot be combined with another mode, and an
 invalid animation, duration, or easing leaves the previous valid setting in
 place. The implementation and parsing live in
-[`animation.c`](../src/animation.c), [`border.c`](../src/border.c), and
-[`parse.c`](../src/parse.c), with focused tests under
-[`tests/`](../tests/).
+[`animation.c`](src/animation.c), [`border.c`](src/border.c), and
+[`parse.c`](src/parse.c), with focused tests under
+[`tests/`](tests/).
 
 ### Focus-aware window backgrounds and blur
 
@@ -355,9 +358,8 @@ released after a ten-second grace period unless the target becomes visible
 again. The fill mask uses the detected inner corner radius so it covers the
 same corner region consistently. Each redraw fully clears the border surface
 with `ClearRect` before repainting; there is no partial ring clear and no
-retained `fresh_surface` / `interior_painted` state. See [`border.h`](../src/border.h),
-[`border.c`](../src/border.c), and
-[`PR_BACKGROUND_BLUR.md`](../.github/PR_BACKGROUND_BLUR.md).
+retained `fresh_surface` / `interior_painted` state. See [`border.h`](src/border.h)
+and [`border.c`](src/border.c).
 
 All nine settings can be changed at runtime or included in an
 `apply-to=<window-id>` override. Supplying a global value later replaces that
@@ -397,11 +399,9 @@ to cover the compositor or shadow wedge; it does not move the border inward or
 thicken its straight edges. The same inner radius is used by the local
 background mask.
 
-The mapping helper is in [`border.h`](../src/border.h), is applied from
-[`windows.c`](../src/windows.c), and is tested by
-[`border_radius_test.c`](../tests/border_radius_test.c). The implementation
-notes and live-test matrix are in
-[`PR_ADAPTIVE_SQUARE_BORDERS.md`](../.github/PR_ADAPTIVE_SQUARE_BORDERS.md).
+The mapping helper is in [`border.h`](src/border.h), is applied from
+[`windows.c`](src/windows.c), and is tested by
+[`border_radius_test.c`](tests/border_radius_test.c).
 
 ## `order=below` and `order=above`
 
@@ -638,7 +638,7 @@ window geometry preferences may require recreating the application window or
 restarting Borders before the stored radius changes. The local
 `codex/adaptive-square-radius` branch changes the handling of valid radius
 `0`/`1`; that branch delta is already documented in
-[`../.github/PR_ADAPTIVE_SQUARE_BORDERS.md`](../.github/PR_ADAPTIVE_SQUARE_BORDERS.md)
+[Adaptive square borders for radius-0/1 windows](#adaptive-square-borders-for-radius-01-windows)
 and is therefore not duplicated here.
 
 ### Sticky windows carry their border across Spaces
@@ -681,7 +681,7 @@ the value is not used by the renderer
 
 The local `codex/background-blur` branch implements a different, focus-aware
 version and documents it in the local README, man page, and
-[`../.github/PR_BACKGROUND_BLUR.md`](../.github/PR_BACKGROUND_BLUR.md). It is
+[Focus-aware window backgrounds and blur](#focus-aware-window-backgrounds-and-blur). It is
 not an upstream hidden option.
 
 ### There is no shadow, radius, or per-window-reset argument

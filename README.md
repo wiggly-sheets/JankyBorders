@@ -97,10 +97,13 @@ borders \
 
 ### Adaptive color
 
-`adaptive_color=active` samples the pixels behind the focused window and picks
-black or white for each edge. `adaptive_color=focus` picks one accent color for
-the whole border instead. The sample is taken when focus, size, or Space changes,
-with debouncing and a retry for transient capture failures.
+`adaptive_color=active` samples the pixels behind the focused window — the
+display is captured with that window excluded — and picks black or white for
+each edge. `adaptive_color=focus` picks one accent color for the whole border
+instead. Parts of the frame outside the display are not sampled, so those edges
+keep the fallback color; if no display intersects the window, sampling falls
+back to the window's own pixels. The sample is taken when focus, size, or Space
+changes, with debouncing and a retry for transient capture failures.
 
 ```bash
 borders adaptive_color=active
@@ -109,7 +112,8 @@ borders adaptive_color=focus
 
 Adaptive color needs Screen Recording permission for the terminal or service
 that runs `borders`. It applies to the focused border only, disables glow while
-active, and does not apply to `apply-to` overrides.
+active, does not apply to `apply-to` overrides, and has no effect on double
+borders.
 
 ### Focus animations
 

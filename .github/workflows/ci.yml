@@ -20,6 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # scdoc stamps the generation date into the .TH line, so a byte-exact
+      # diff would fail on any day after docs/borders.1 was generated. Compare
+      # everything except that line.
+      - name: Man page matches its scdoc source
+        run: |
+          command -v scdoc >/dev/null || brew install scdoc
+          scdoc < docs/borders.1.scd > /tmp/borders.1.gen
+          sed '/^\.TH /d' docs/borders.1 > /tmp/borders.1.committed
+          sed '/^\.TH /d' /tmp/borders.1.gen > /tmp/borders.1.generated
+          diff -u /tmp/borders.1.committed /tmp/borders.1.generated
+
       - name: Build
         run: make clean && make
 
