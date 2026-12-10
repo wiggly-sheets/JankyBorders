@@ -84,9 +84,7 @@ static void border_recreate_background_context(struct border* border) {
 
 struct settings* border_get_settings(struct border* border) {
   assert(pthread_main_np() != 0);
-  return border->setting_override.enabled
-         ? &border->setting_override
-         : &g_settings;
+  return border->has_override ? &border->setting_override : &g_settings;
 }
 
 static void border_destroy_window(struct border* border) {
@@ -322,6 +320,62 @@ static CGRect border_window_display_frame(CGRect window_frame) {
   return selected;
 }
 
+// Frame expansion around the target window. Inside borders paint into
+// the window frame itself, so they expand by nothing; every other
+// position expands by the widest appearance plus padding. The drawing
+// bounds are the window rect shifted by that expansion inside the
+// expanded frame: the border window's origin sits at frame.origin and
+// the window art is centred in the frame, the same centring the
+// layer-backed views rely on with their (0,0) anchorPoint.
+static float border_window_expand(const struct settings* settings) {
+  return settings->border_position == BORDER_POSITION_INSIDE
+         ? 0.0f
+         : border_max_extent(settings) + BORDER_PADDING;
+}
+
+// Offset of the painted path inside the border frame for the cached
+// rasterizers. Inside borders centre the stroke on the window edge,
+// outside borders push it past the padding. Both cached paths only
+// run for a single layer, where border_width is the whole appearance.
+static float border_art_offset(const struct settings* settings) {
+  return settings->border_position == BORDER_POSITION_INSIDE
+         ? settings->border_width / 2.0f
+         : settings->border_width + BORDER_PADDING;
+}
+
+struct border_geometry {
+  CGRect frame;
+  CGRect drawing_bounds;
+  CGPoint origin;
+  float expand;
+};
+
+static struct border_geometry border_geometry_for_target(CGRect window_frame,
+                                                         const struct settings* settings) {
+  struct border_geometry geometry = { 0 };
+  geometry.expand = border_window_expand(settings);
+  geometry.frame = CGRectInset(window_frame,
+                               -geometry.expand,
+                               -geometry.expand);
+  geometry.origin = geometry.frame.origin;
+  geometry.drawing_bounds = (CGRect) { .origin = { geometry.expand,
+                                                   geometry.expand },
+                                       .size = window_frame.size };
+  return geometry;
+}
+
+// Slow-path truly-square predicate, shared with the layer path so the
+// two rasterizers inset identically: square style, neither inside nor
+// auto, effectively ordered above, and thick enough to overlap the
+// window corner rounding.
+static bool border_truly_square_applies(const struct settings* settings) {
+  return settings->border_style == BORDER_STYLE_SQUARE
+      && settings->border_position != BORDER_POSITION_INSIDE
+      && settings->border_position != BORDER_POSITION_AUTO
+      && border_effective_order(settings) == BORDER_ORDER_ABOVE
+      && border_max_extent(settings) >= BORDER_TSMW;
+}
+
 static bool border_calculate_bounds(struct border* border,
                                     CGRect* frame,
                                     struct settings* settings) {
@@ -342,17 +396,14 @@ static bool border_calculate_bounds(struct border* border,
     return false;
   }
 
-  float border_offset = settings->border_position == BORDER_POSITION_INSIDE
-                        ? 0.0f
-                        : -border_max_extent(settings) - BORDER_PADDING;
-  *frame = CGRectInset(window_frame, border_offset, border_offset);
+  struct border_geometry geometry = border_geometry_for_target(window_frame,
+                                                               settings);
+  *frame = geometry.frame;
 
-  border->origin = frame->origin;
+  border->origin = geometry.origin;
   frame->origin = CGPointZero;
 
-
-  window_frame.origin = (CGPoint){ -border_offset, -border_offset };
-  border->drawing_bounds = window_frame;
+  border->drawing_bounds = geometry.drawing_bounds;
 
   border->auto_inset_edges = 0;
   if (settings->border_position == BORDER_POSITION_AUTO) {
@@ -637,10 +688,11 @@ void border_adaptive_fallback_colors(
 
 static void border_fade_style(struct border* border,
                               struct settings* settings,
+                              uint32_t layer_index,
                               struct color_style* layer) {
   if (settings->fade_duration <= 0.0f) return;
-  struct color_style inactive_layer = settings->inactive_window.layers[0];
-  struct color_style active_layer = settings->active_window.layers[0];
+  struct color_style inactive_layer = settings->inactive_window.layers[layer_index];
+  struct color_style active_layer = settings->active_window.layers[layer_index];
   float t = border->focus_level;
   if (layer->stype == COLOR_STYLE_SOLID
       && inactive_layer.stype == COLOR_STYLE_SOLID
@@ -717,32 +769,18 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                                     settings->shimmer_duration),
     };
   }
-  uint32_t state_color = 0;
-  bool state_color_override = false;
-  if (border->window_state == BORDER_WINDOW_STATE_STACK
-      && settings->stack_color_override) {
-    state_color = settings->stack_color;
-    state_color_override = true;
-  }
-  else if (border->window_state == BORDER_WINDOW_STATE_FLOATING
-           && settings->floating_color_override) {
-    state_color = settings->floating_color;
-    state_color_override = true;
-  }
-  else if (border->window_state == BORDER_WINDOW_STATE_BSP
-           && settings->bsp_color_override) {
-    state_color = settings->bsp_color;
-    state_color_override = true;
-  }
-  if (state_color_override) {
+  if (settings_state_color_override(settings, border->window_state)) {
     appearance.layer_count = 1;
     appearance.layers[0] = (struct color_style) {
-      .stype = COLOR_STYLE_SOLID, .color = state_color,
+      .stype = COLOR_STYLE_SOLID,
+      .color = settings_state_color(settings, border->window_state),
     };
   }
 
   if (settings->fade_duration > 0.0f && appearance.layer_count > 0) {
-    border_fade_style(border, settings, &appearance.layers[0]);
+    for (uint32_t i = 0; i < appearance.layer_count; ++i) {
+      border_fade_style(border, settings, i, &appearance.layers[i]);
+    }
   }
 
   bool is_double = appearance.layer_count == 2;
@@ -854,11 +892,7 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
     }
   }
   CGMutablePathRef inner_clip_path = CGPathCreateMutable();
-  bool square_thick_above = settings->border_style == BORDER_STYLE_SQUARE
-                            && !inside
-                            && !auto_position
-                            && border_effective_order(settings) == BORDER_ORDER_ABOVE
-                            && border_max_extent(settings) >= BORDER_TSMW;
+  bool square_thick_above = border_truly_square_applies(settings);
   if (square_thick_above) {
     // Inset the frame to overlap the rounding of macOS windows to create a
     // truly square border
@@ -1031,17 +1065,16 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
       && adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
   // Auto insets display-touching edges, which the cached nine-slice art cannot.
   if (settings->border_position == BORDER_POSITION_AUTO) return false;
-  if (settings->show_background) return false;
+  // The nine-slice art has no interior fill; the slow path paints it when
+  // the border window hosts the background.
+  if (border_background_host(settings, border->focused)
+      == BORDER_BACKGROUND_BORDER) return false;
   if (settings->border_style != BORDER_STYLE_ROUND
       && settings->border_style != BORDER_STYLE_ROUND_UNIFORM) return false;
   if (settings_continuous_animation_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_STACK
-      && settings->stack_color_override) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_FLOATING
-      && settings->floating_color_override) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_BSP
-      && settings->bsp_color_override) return false;
+  if (settings_state_color_override(settings, border->window_state))
+    return false;
 
   struct border_appearance appearance = border->focused
                                         ? settings->active_window
@@ -1050,12 +1083,13 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
 
   struct color_style color_style = appearance.layers[0];
   if (color_style.stype != COLOR_STYLE_SOLID) return false;
+  // The nine-slice art cannot draw shadow or fade.
+  if (color_style.glow) return false;
+  if (settings->fade_duration > 0.0f) return false;
 
   ns->color = color_style.color;
   ns->border_width = settings->border_width;
-  ns->outer_offset = settings->border_position == BORDER_POSITION_INSIDE
-                     ? settings->border_width / 2.0f
-                     : settings->border_width + BORDER_PADDING;
+  ns->outer_offset = border_art_offset(settings);
   ns->uniform = settings->border_style == BORDER_STYLE_ROUND_UNIFORM;
   ns->corner_radius = ns->uniform ? 9.f : border->radius;
   ns->inner_radius = border->inner_radius;
@@ -1116,21 +1150,21 @@ static struct layer_style border_layer_style(struct border* border, struct setti
   style.color = border->focused ? settings->active_window.layers[0]
                                 : settings->inactive_window.layers[0];
   style.background = settings->background;
-  style.show_background = settings->show_background
-                          && settings->border_order != BORDER_ORDER_ABOVE;
+  // Paint the fill only when the border window hosts the background, the
+  // slow path's condition; zero alpha encodes "no fill" for the layer path.
+  style.background.color = border_background_host(settings, border->focused)
+                           == BORDER_BACKGROUND_BORDER
+                           ? border_background_color(settings, border->focused)
+                           : 0;
   style.border_width = settings->border_width;
-  style.outer_offset = settings->border_position == BORDER_POSITION_INSIDE
-                       ? settings->border_width / 2.0f
-                       : settings->border_width + BORDER_PADDING;
+  style.outer_offset = border_art_offset(settings);
   style.inner_radius = border->inner_radius;
   style.border_style = settings->border_style;
   style.corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM
                         ? 9.f
                         : border->radius;
-  style.truly_square = settings->border_style == BORDER_STYLE_SQUARE
-                       && settings->border_order == BORDER_ORDER_ABOVE
-                       && settings->border_width >= BORDER_TSMW;
-  border_fade_style(border, settings, &style.color);
+  style.truly_square = border_truly_square_applies(settings);
+  border_fade_style(border, settings, 0, &style.color);
   return style;
 }
 
@@ -1150,12 +1184,8 @@ static bool border_layer_style_expressible(struct border* border, struct setting
   if (adaptive_color_mode_is_enabled(settings->adaptive_color)) return false;
   if (settings_continuous_animation_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_STACK
-      && settings->stack_color_override) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_FLOATING
-      && settings->floating_color_override) return false;
-  if (border->window_state == BORDER_WINDOW_STATE_BSP
-      && settings->bsp_color_override) return false;
+  if (settings_state_color_override(settings, border->window_state))
+    return false;
   struct border_appearance appearance = border->focused
                                         ? settings->active_window
                                         : settings->inactive_window;
@@ -1186,6 +1216,8 @@ void border_create_window(struct border* border, CGRect frame, bool unmanaged, b
     if (border->layer) {
       border->wid = layer_wid;
       border->use_layer = true;
+    } else {
+      border->layer_failed = true;
     }
   }
 
@@ -1206,13 +1238,8 @@ void border_create_window(struct border* border, CGRect frame, bool unmanaged, b
   pthread_mutex_unlock(&border->mutex);
 }
 
-void border_update_internal(struct border* border, struct settings* settings) {
-  if (g_mission_control_active && settings->hide_on_mc) return;
-  if (border->external_proxy_wid) {
-    border->stale_props = true;
-    return;
-  }
-
+static void border_advance_focus_level(struct border* border,
+                                       struct settings* settings) {
   if (settings->fade_duration > 0.0f) {
     CFTimeInterval now = CACurrentMediaTime();
     if (border->fade_timer) {
@@ -1230,10 +1257,28 @@ void border_update_internal(struct border* border, struct settings* settings) {
   } else {
     border->focus_level = border->focused ? 1.0f : 0.0f;
   }
+}
 
+struct border_visibility {
+  CGRect frame;
+  bool refetch_props;
+  enum border_background_host background_host;
+  float background_blur_radius;
+};
+
+// Resolves everything that decides whether the border shows at all:
+// enabled state, Space moves, frame geometry, background hosting, and
+// the sticky/Space/ordered-out hide conditions. Returns false when the
+// caller must stop, either because the border was just hidden or the
+// target has no valid bounds. Step order is load bearing: the
+// companion window is destroyed before any hide return below, so a
+// hidden border never leaves a stray background window behind.
+static bool border_resolve_visibility(struct border* border,
+                                      struct settings* settings,
+                                      struct border_visibility* visibility) {
   if (!settings->enabled) {
     border_hide(border);
-    return;
+    return false;
   }
 
   int cid = border->cid;
@@ -1247,43 +1292,42 @@ void border_update_internal(struct border* border, struct settings* settings) {
       window_send_to_space(cid, border->background_wid, current_sid);
     // The window arrived on a different Space. Settle the single-window rule
     // before this update can order the border in.
-    border->hidden_single_window = settings->hide_single_window
-      && windows_space_has_single_window_for_sid(current_sid);
+    border->hidden_single_window = border_single_window_hidden(settings,
+                                                               current_sid);
   }
-  CGRect frame;
-  if (!border_calculate_bounds(border, &frame, settings)) return;
+  if (!border_calculate_bounds(border, &visibility->frame, settings)) return false;
 
-  enum border_background_host background_host = border_background_host(
+  visibility->background_host = border_background_host(
       settings,
       border->focused);
-  float background_blur_radius = border_background_blur_radius(settings,
-                                                               border->focused);
-  if (background_host != BORDER_BACKGROUND_COMPANION) {
+  visibility->background_blur_radius = border_background_blur_radius(settings,
+                                                                      border->focused);
+  if (visibility->background_host != BORDER_BACKGROUND_COMPANION) {
     border_destroy_background_window(border);
   }
-  if (border->wid && background_host != BORDER_BACKGROUND_COMPANION) {
+  if (border->wid && visibility->background_host != BORDER_BACKGROUND_COMPANION) {
     border_set_blur_radius(border,
                            border->wid,
                            &border->border_blur_radius,
-                           background_host == BORDER_BACKGROUND_BORDER
-                           ? background_blur_radius
+                           visibility->background_host == BORDER_BACKGROUND_BORDER
+                           ? visibility->background_blur_radius
                            : 0.0f);
   }
 
   if (border->anim_origin_override) border->origin = border->anim_current_origin;
   // The sticky tag is not cached, no event announces a change of it
-  bool refetch_props = border->stale_props || !border->wid;
+  visibility->refetch_props = border->stale_props || !border->wid;
 
   uint64_t tags = window_tags(cid, border->target_wid);
   border->sticky = tags & WINDOW_TAG_STICKY;
   if (border->hidden_single_window && settings->hide_single_window) {
     border_hide(border);
-    return;
+    return false;
   }
   if (!border->sticky && !is_space_visible(cid, border->sid)) {
     border_release_backing_store(border);
     border_hide(border);
-    return;
+    return false;
   }
 
 
@@ -1292,49 +1336,64 @@ void border_update_internal(struct border* border, struct settings* settings) {
   if (!shown && !border->is_proxy) {
     border_release_backing_store(border);
     border_hide(border);
-    return;
-  } 
+    return false;
+  }
 
-  if (refetch_props) {
+  if (visibility->refetch_props) {
     border->level = window_level(cid, border->target_wid);
     border->sub_level = window_sub_level(cid, border->target_wid);
     border->stale_props = false;
   }
+  return true;
+}
 
-  int level = border->level;
-  int sub_level = border->sub_level;
+// Creates the border window when missing, syncs background hosting and
+// blur, reshapes on frame change, swaps renderers when the style stops
+// being layer-expressible, and redraws when needed. Returns false when
+// the frame shape could not be applied and the caller must stop after
+// re-enabling updates; *disabled_update carries the SLSDisableUpdate
+// result in that case, and on success for the caller's own cleanup.
+static bool border_sync_renderer(struct border* border,
+                                 struct settings* settings,
+                                 CGRect frame,
+                                 enum border_background_host background_host,
+                                 float background_blur_radius,
+                                 bool* disabled_update) {
+  *disabled_update = false;
+  int cid = border->cid;
 
+  bool created_window = false;
   if (!border->wid) {
     border_create_window(border,
                          frame,
                          border->is_proxy,
                          settings->hidpi  );
+    created_window = true;
   }
 
-  bool background_placement_needed = false;
   if (background_host == BORDER_BACKGROUND_COMPANION && !border->is_proxy) {
     border_set_blur_radius(border,
                            border->wid,
                            &border->border_blur_radius,
                            0.0f);
-    background_placement_needed = border_update_background(border,
-                                                           border->target_bounds,
-                                                           settings);
-  } else if (background_host == BORDER_BACKGROUND_BORDER) {
+    border_update_background(border, border->target_bounds, settings);
+  } else if (created_window && background_host == BORDER_BACKGROUND_BORDER) {
+    // Border-host blur for a pre-existing window was already applied in
+    // border_resolve_visibility; only a window created above (which
+    // could not receive it there) still needs it. Set it once, not twice.
     border_set_blur_radius(border,
                            border->wid,
                            &border->border_blur_radius,
                            background_blur_radius);
   }
 
-  bool disabled_update = false;
   if (!CGRectEqualToRect(frame, border->frame)) {
-    disabled_update = SLSDisableUpdate(cid) == kCGErrorSuccess;
+    *disabled_update = SLSDisableUpdate(cid) == kCGErrorSuccess;
 
     CFTypeRef frame_region = NULL;
     if (CGSNewRegionWithRect(&frame, &frame_region) != kCGErrorSuccess
         || !frame_region) {
-      goto cleanup;
+      return false;
     }
 
     if (!border->use_layer)
@@ -1347,7 +1406,7 @@ void border_update_internal(struct border* border, struct settings* settings) {
     CFRelease(frame_region);
     if (shape_error != kCGErrorSuccess) {
       SLSWindowThaw(border->cid, border->wid);
-      goto cleanup;
+      return false;
     }
     if (!border->use_layer) border_recreate_context(border);
 
@@ -1377,6 +1436,36 @@ void border_update_internal(struct border* border, struct settings* settings) {
   if (!border->use_layer && border->needs_redraw) {
     border_draw(border, frame, settings);
   }
+  return true;
+}
+
+void border_update_internal(struct border* border, struct settings* settings) {
+  if (g_mission_control_active && settings->hide_on_mc) return;
+  if (border->external_proxy_wid) {
+    border->stale_props = true;
+    return;
+  }
+
+  border_advance_focus_level(border, settings);
+
+  struct border_visibility visibility;
+  if (!border_resolve_visibility(border, settings, &visibility)) return;
+
+  int cid = border->cid;
+  int level = border->level;
+  int sub_level = border->sub_level;
+  CGRect frame = visibility.frame;
+
+  bool disabled_update = false;
+  if (!border_sync_renderer(border,
+                            settings,
+                            frame,
+                            visibility.background_host,
+                            visibility.background_blur_radius,
+                            &disabled_update)) {
+    if (disabled_update) SLSReenableUpdate(cid);
+    return;
+  }
 
   CFTypeRef transaction = SLSTransactionCreate(cid);
   if (!transaction) {
@@ -1403,10 +1492,10 @@ void border_update_internal(struct border* border, struct settings* settings) {
                                                      : border_effective_order(settings),
                             border->target_wid      );
 
-  bool update_background_placement = border_should_update_background_placement(
-      border->background_wid != 0,
-      border->animating,
-      background_placement_needed);
+  // Reapply placement whenever a companion window exists: reorder/focus
+  // can change stacking with no frame change.
+  bool update_background_placement =
+      border_should_update_background_placement(border->background_wid != 0);
   if (update_background_placement) {
     CGPoint background_origin = border->background_frame.origin;
     CGAffineTransform background_transform = CGAffineTransformIdentity;
@@ -1441,7 +1530,7 @@ void border_update_internal(struct border* border, struct settings* settings) {
   uint64_t clear_tags = 0;
 
   if (!border->tags_applied
-      || refetch_props
+      || visibility.refetch_props
       || border->applied_sticky != border->sticky) {
     if (border->sticky) {
       set_tags |= WINDOW_TAG_STICKY;
@@ -1460,7 +1549,6 @@ void border_update_internal(struct border* border, struct settings* settings) {
     SLSClearWindowTags(cid, border->background_wid, &clear_tags, 0x40);
   }
 
-cleanup:
   if (disabled_update) SLSReenableUpdate(cid);
 }
 
@@ -1561,17 +1649,10 @@ void border_move(struct border* border) {
     pthread_mutex_unlock(&border->mutex);
     return;
   }
-  float border_offset = settings->border_position == BORDER_POSITION_INSIDE
-                        ? 0.0f
-                        : border_max_extent(settings) + BORDER_PADDING;
-  CGPoint origin = { .x = window_frame.origin.x - border_offset,
-                     .y = window_frame.origin.y - border_offset };
-
-  float expand = settings->border_position == BORDER_POSITION_INSIDE
-                 ? 0.0f
-                 : border_max_extent(settings) + BORDER_PADDING;
-  CGSize expected_size = CGSizeMake(window_frame.size.width + 2.0f * expand,
-                                    window_frame.size.height + 2.0f * expand);
+  struct border_geometry geometry = border_geometry_for_target(window_frame,
+                                                               settings);
+  CGPoint origin = geometry.origin;
+  CGSize expected_size = geometry.frame.size;
   bool size_changed = !border->wid
                       || !CGSizeEqualToSize(expected_size,
                                             border->frame.size);

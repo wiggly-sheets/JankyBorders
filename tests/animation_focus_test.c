@@ -5,6 +5,7 @@
 
 pid_t g_pid;
 struct settings g_settings;
+struct table g_windows;
 CFArrayRef (*JBSLSWindowIteratorGetCornerRadii)(CFTypeRef);
 
 static int ticker_start_count;
@@ -12,9 +13,38 @@ static struct border* last_updated_border;
 static bool fail_window_bounds;
 
 struct settings* border_get_settings(struct border* border) {
-  return border->setting_override.enabled
+  return border->has_override
          ? &border->setting_override
          : &g_settings;
+}
+
+// Adaptive capture is never exercised in these tests; stubs keep the
+// -dead_strip link free of edge_sampler/border dependencies.
+void edge_sampler_capture(uint32_t wid,
+                          uint64_t generation,
+                          const struct adaptive_color_palette* palette,
+                          const struct adaptive_color_cache* previous,
+                          const uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT],
+                          edge_sampler_callback callback,
+                          void* context) {
+  (void)wid;
+  (void)generation;
+  (void)palette;
+  (void)previous;
+  (void)fallback;
+  (void)callback;
+  (void)context;
+}
+
+void border_adaptive_fallback_colors(
+    struct border* border,
+    struct settings* settings,
+    const struct color_style* style,
+    uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT]) {
+  (void)border;
+  (void)settings;
+  (void)style;
+  for (int i = 0; i < ADAPTIVE_COLOR_SIDE_COUNT; i++) colors[i] = 0;
 }
 
 CGError SLSGetWindowBounds(int cid, uint32_t wid, CGRect* frame) {
@@ -155,7 +185,7 @@ static void test_slide_animation_uses_override_and_survives_bounds_failure(void)
 
   assert(windows_window_focus_with_mouse_state(&windows, old_key, true));
   new_border.setting_override = g_settings;
-  new_border.setting_override.enabled = true;
+  new_border.has_override = true;
   new_border.setting_override.animation = ANIM_SLIDE;
   new_border.setting_override.animation_duration = 0.75f;
   new_border.setting_override.border_width = 2.0f;

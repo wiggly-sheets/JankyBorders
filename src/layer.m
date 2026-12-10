@@ -21,19 +21,21 @@ static set_window_layer_context_fn g_set_window_layer_context = NULL;
 
 enum { LAYER_PASS_BASE, LAYER_PASS_MASK, LAYER_PASS_GLOW, LAYER_PASS_BACKGROUND };
 
-// Distance from a frame corner past which nothing varies along the edge
+// Distance from a frame corner past which nothing varies along the edge.
+// Shared base extent with the nine-slice path (see drawing_style_extent);
+// the glow shadow blur reaches past the straight profile, hence +14.
 static float layer_extent(const struct layer_style* style) {
-  float curved = style->corner_radius > style->inner_radius + 1.f
-                 ? style->corner_radius
-                 : style->inner_radius + 1.f;
-
-  float extent = ceilf(style->outer_offset + curved) + 2.f;
+  float extent = drawing_style_extent(style->outer_offset,
+                                      style->corner_radius,
+                                      style->inner_radius);
   if (style->color.glow) extent += 14.f;
   return extent;
 }
 
 static bool layer_background_paintable(const struct layer_style* style) {
-  return style->show_background
+  // The caller zeroes the fill color when another window hosts it; its
+  // border_background_host decision is encoded in the fill alpha here.
+  return (style->background.color & 0xff000000) != 0
          && (style->background.stype == COLOR_STYLE_SOLID
              || style->background.glow);
 }
@@ -192,8 +194,10 @@ static bool layer_color_equal(const struct color_style* a, const struct color_st
 
 static bool layer_style_equal(const struct layer_style* a, const struct layer_style* b) {
   if (!layer_color_equal(&a->color, &b->color)) return false;
-  if (a->show_background != b->show_background) return false;
-  if (a->show_background && !layer_color_equal(&a->background, &b->background))
+  if (layer_background_paintable(a) != layer_background_paintable(b))
+    return false;
+  if (layer_background_paintable(a)
+      && !layer_color_equal(&a->background, &b->background))
     return false;
 
   return a->border_width  == b->border_width

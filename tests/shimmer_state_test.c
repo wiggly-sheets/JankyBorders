@@ -10,7 +10,7 @@ struct table g_windows;
 static int border_update_count;
 
 struct settings* border_get_settings(struct border* border) {
-  return border->setting_override.enabled
+  return border->has_override
          ? &border->setting_override
          : &g_settings;
 }

@@ -48,7 +48,6 @@ struct mach_server g_mach_server;
                                 .hidpi = false,
                                 .background_mode = BORDER_BACKGROUND_AUTO,
                                 .force_cg = false,
-                                .show_background = false,
                                 .border_order = BORDER_ORDER_BELOW,
                                 .ax_focus = false,
                                 .adaptive_color = ADAPTIVE_COLOR_MODE_OFF,
@@ -62,7 +61,6 @@ struct mach_server g_mach_server;
                                 .blacklist_enabled = false,
                                 .whitelist_enabled = false,
                                 .hide_on_mc = true,
-                                .hide_on_expose = true,
                                 .hide_single_window = false                };
 
 static TABLE_HASH_FUNC(hash_windows) {
@@ -142,7 +140,7 @@ static void message_handler(void* data, uint32_t len) {
       }
       if (update_mask & ~BORDER_UPDATE_MASK_WINDOW_STATE) {
         settings_replace(&border->setting_override, &settings);
-        border->setting_override.enabled = true;
+        border->has_override = true;
       }
       border->needs_redraw = true;
       border_update(border, true);
@@ -159,7 +157,7 @@ static void message_handler(void* data, uint32_t len) {
       while (bucket) {
         if (bucket->value) {
           struct border* border = bucket->value;
-          if (border->setting_override.enabled) {
+          if (border->has_override) {
             uint32_t window_update_mask = parse_message_settings(
                 &border->setting_override, data, len);
 

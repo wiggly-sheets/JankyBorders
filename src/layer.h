@@ -11,7 +11,6 @@ struct layer_border;
 struct layer_style {
   struct color_style color;
   struct color_style background;
-  bool show_background;
   float border_width;
   float corner_radius;
   float inner_radius;

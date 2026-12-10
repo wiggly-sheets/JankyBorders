@@ -82,6 +82,17 @@ static inline uint32_t colors_lerp(uint32_t from, uint32_t to, float t) {
   float g = g1 + t * (g2 - g1);
   float b = b1 + t * (b2 - b1);
 
+  // Undo premultiplication; the packed form is straight alpha.
+  if (a == 0.f) {
+    r = 0.f;
+    g = 0.f;
+    b = 0.f;
+  } else {
+    r /= a;
+    g /= a;
+    b /= a;
+  }
+
   uint32_t ia = (uint32_t)lroundf(fmaxf(0.f, fminf(a * 255.f, 255.f)));
   uint32_t ir = (uint32_t)lroundf(fmaxf(0.f, fminf(r * 255.f, 255.f)));
   uint32_t ig = (uint32_t)lroundf(fmaxf(0.f, fminf(g * 255.f, 255.f)));
@@ -281,12 +292,30 @@ static inline bool drawing_nine_slice_equal(const struct nine_slice* a, const st
       && a->uniform       == b->uniform;
 }
 
-// Distance from a frame corner past which nothing is curved anymore
+// Distance from a frame corner past which nothing is curved anymore.
+// The guard past ceilf(outer_offset + curved) must cover the straight
+// profile the rasterizer samples at its cut: the layer template is
+// stretched by the render server at contentsCenter starting at extent,
+// so its edge resamples pixels either side of the cut, while the
+// nine-slice corners are blitted 1:1 and only need the last straight
+// row/column inside the tile. ceilf(...) + 1 would suffice for the
+// blit, but the zone between +1 and +2 is straight by construction
+// (curvature ends at or before ceilf(...)), so sharing the larger
+// guard costs the nine-slice path one straight point per tile and
+// keeps both rasterizers on one extent they cannot diverge on.
+static inline float drawing_style_extent(float outer_offset,
+                                         float corner_radius,
+                                         float inner_radius) {
+  float curved = corner_radius > inner_radius + 1.f
+                 ? corner_radius
+                 : inner_radius + 1.f;
+  return ceilf(outer_offset + curved) + 2.f;
+}
+
 static inline float drawing_nine_slice_extent(const struct nine_slice* ns) {
-  float curved = ns->corner_radius > ns->inner_radius + 1.f
-                 ? ns->corner_radius
-                 : ns->inner_radius + 1.f;
-  return ceilf(ns->outer_offset + curved) + 1.f;
+  return drawing_style_extent(ns->outer_offset,
+                              ns->corner_radius,
+                              ns->inner_radius);
 }
 
 static inline void drawing_draw_round_solid(CGContextRef context, CGRect frame, CGRect bounds, const struct nine_slice* ns) {

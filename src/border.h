@@ -65,13 +65,20 @@ enum border_background_mode {
   BORDER_BACKGROUND_FORCE_COMPANION,
 };
 
+enum border_window_state {
+  BORDER_WINDOW_STATE_NONE,
+  BORDER_WINDOW_STATE_STACK,
+  BORDER_WINDOW_STATE_FLOATING,
+  BORDER_WINDOW_STATE_BSP,
+  BORDER_WINDOW_STATE_COUNT,
+};
+
 struct settings {
   bool enabled;
   uint32_t apply_to;
 
   struct border_appearance active_window;
   struct border_appearance inactive_window;
-  struct color_style corner_mask;
   struct color_style background;
   struct color_style active_background;
   struct color_style inactive_background;
@@ -90,7 +97,6 @@ struct settings {
   bool inactive_blur_override;
   bool inactive_foreground;
   enum border_background_mode background_mode;
-  bool show_background;
   bool force_cg;
   int border_order;
   int border_position;
@@ -109,12 +115,8 @@ struct settings {
   float shimmer_duration;
   float shimmer_fps;
   float fade_duration;
-  uint32_t stack_color;
-  uint32_t floating_color;
-  uint32_t bsp_color;
-  bool stack_color_override;
-  bool floating_color_override;
-  bool bsp_color_override;
+  uint32_t state_color[BORDER_WINDOW_STATE_COUNT];
+  bool state_color_set[BORDER_WINDOW_STATE_COUNT];
   int window_state;
 
    bool blacklist_enabled;
@@ -126,9 +128,21 @@ struct settings {
    bool owns_filter_tables;
 
    bool hide_on_mc;
-   bool hide_on_expose;
    bool hide_single_window;
 };
+
+static inline bool settings_state_color_override(const struct settings* settings,
+                                                 enum border_window_state state) {
+  return state >= 0 && state < BORDER_WINDOW_STATE_COUNT
+         && settings->state_color_set[state];
+}
+
+static inline uint32_t settings_state_color(const struct settings* settings,
+                                            enum border_window_state state) {
+  return state >= 0 && state < BORDER_WINDOW_STATE_COUNT
+         ? settings->state_color[state]
+         : 0;
+}
 
 static inline void settings_reset_filter_tables(struct settings* settings) {
   settings->blacklist = (struct table){};
@@ -224,13 +238,6 @@ static inline void settings_take_filter_ownership(struct settings* settings) {
   settings_clone(&copy, settings);
   *settings = copy;
 }
-
-enum border_window_state {
-  BORDER_WINDOW_STATE_NONE,
-  BORDER_WINDOW_STATE_STACK,
-  BORDER_WINDOW_STATE_FLOATING,
-  BORDER_WINDOW_STATE_BSP,
-};
 
 static inline bool color_style_gradient_animated(const struct color_style* style) {
   return style->stype == COLOR_STYLE_GRADIENT
@@ -336,14 +343,20 @@ static inline enum border_background_host border_background_host(
          : BORDER_BACKGROUND_BORDER;
 }
 
+// Defined in windows.c; declared here so the inline predicate can call it.
+bool windows_space_has_single_window_for_sid(uint64_t sid);
+
+static inline bool border_single_window_hidden(
+    const struct settings* settings,
+    uint64_t sid) {
+  return settings->hide_single_window
+         && windows_space_has_single_window_for_sid(sid);
+}
+
 static inline bool border_should_update_background_placement(
-    bool has_background_window,
-    bool animating,
-    bool placement_needed) {
+    bool has_background_window) {
   // Focus/reorder events can change the target stacking relation without
   // changing its frame. Re-apply placement so above/below blur stays attached.
-  (void)animating;
-  (void)placement_needed;
   return has_background_window;
 }
 
@@ -429,6 +442,7 @@ struct border {
   struct border* proxy;
   volatile uint32_t external_proxy_wid;
 
+  bool has_override;
   struct settings setting_override;
 };
 

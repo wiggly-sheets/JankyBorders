@@ -27,8 +27,10 @@ static bool animation_border_gradient_enabled(
   const struct border_appearance* appearance = border->focused
                                                ? &settings->active_window
                                                : &settings->inactive_window;
-  return appearance->layer_count > 0
-         && color_style_gradient_animated(&appearance->layers[0]);
+  for (uint32_t i = 0; i < appearance->layer_count; ++i) {
+    if (color_style_gradient_animated(&appearance->layers[i])) return true;
+  }
+  return false;
 }
 
 static double animation_required_fps(void) {
