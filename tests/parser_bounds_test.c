@@ -80,6 +80,57 @@ int main(void) {
   assert(parse_one(&settings, gap_trailing) == 0);
   assert(settings.double_border_gap == 256.0f);
 
+  char gap_leading_ws[] = "double_gap= 2";
+  assert(parse_one(&settings, gap_leading_ws) == 0);
+  assert(settings.double_border_gap == 256.0f);
+
+  char width_min[] = "width=0.1";
+  assert(parse_one(&settings, width_min) == BORDER_UPDATE_MASK_ALL);
+  assert(settings.border_width == 0.1f);
+  char width_trailing_ws[] = "width=5 ";
+  assert(parse_one(&settings, width_trailing_ws) == 0);
+  assert(settings.border_width == 0.1f);
+
+  char blur[] = "blur_radius=50";
+  assert(parse_one(&settings, blur) == BORDER_UPDATE_MASK_ALL);
+  assert(settings.blur_radius == 50.0f);
+  char blur_clamped[] = "blur_radius=50.1";
+  assert(parse_one(&settings, blur_clamped) == BORDER_UPDATE_MASK_ALL);
+  assert(settings.blur_radius == 50.0f);
+  char blur_leading_ws[] = "blur_radius= 10";
+  assert(parse_one(&settings, blur_leading_ws) == BORDER_UPDATE_MASK_ALL);
+  assert(settings.blur_radius == 10.0f);
+  char blur_trailing_ws[] = "blur_radius=10 ";
+  assert(parse_one(&settings, blur_trailing_ws) == 0);
+  assert(settings.blur_radius == 10.0f);
+  char blur_trailing[] = "blur_radius=10px";
+  assert(parse_one(&settings, blur_trailing) == 0);
+  char blur_negative[] = "blur_radius=-1";
+  assert(parse_one(&settings, blur_negative) == 0);
+  assert(settings.blur_radius == 10.0f);
+
+  char fade_duration_max[] = "fade_duration=60";
+  assert(parse_one(&settings, fade_duration_max) == BORDER_UPDATE_MASK_SETTING);
+  assert(settings.fade_duration == 60.0f);
+  char fade_duration_trailing[] = "fade_duration=2px";
+  assert(parse_one(&settings, fade_duration_trailing) == 0);
+  char fade_duration_leading_ws[] = "fade_duration= 2";
+  assert(parse_one(&settings, fade_duration_leading_ws) == 0);
+  assert(settings.fade_duration == 60.0f);
+
+  char animation_invalid[] = "animation=fade,bogus";
+  assert(parse_one(&settings, animation_invalid) == 0);
+  assert(settings.animation == 0);
+  char animation_empty[] = "animation=";
+  assert(parse_one(&settings, animation_empty) == 0);
+  assert(settings.animation == 0);
+  char animation_none_combined[] = "animation=none,pulse";
+  assert(parse_one(&settings, animation_none_combined) == 0);
+  assert(settings.animation == 0);
+  char animation_valid[] = "animation=fade,pulse";
+  assert(parse_one(&settings, animation_valid) == BORDER_UPDATE_MASK_ANIMATION);
+  assert(settings.animation == (ANIM_FADE | ANIM_PULSE));
+
   char invalid_style[] = "style=roundish";
   assert(parse_one(&settings, invalid_style) == 0);
   assert(settings.border_style == BORDER_STYLE_ROUND);
@@ -115,8 +166,17 @@ int main(void) {
   struct app_rule* safari = table_find(&settings.blacklist, "safari");
   assert(safari && safari->match_all_windows);
   char invalid_rule[] = "blacklist=kitty:[";
-  assert(parse_one(&settings, invalid_rule) == BORDER_UPDATE_MASK_RECREATE_ALL);
+  assert(parse_one(&settings, invalid_rule) == 0);
+  assert(settings.blacklist_enabled);
+  kitty = table_find(&settings.blacklist, "kitty");
+  assert(kitty && !kitty->match_all_windows && kitty->pattern_count == 1);
+  assert(app_rule_matches(kitty, "Scratch"));
+  assert(table_find(&settings.blacklist, "safari"));
+
+  char clear_rule[] = "blacklist=";
+  assert(parse_one(&settings, clear_rule) == BORDER_UPDATE_MASK_RECREATE_ALL);
   assert(!table_find(&settings.blacklist, "kitty"));
+  assert(!table_find(&settings.blacklist, "safari"));
 
   char oversized[SETTINGS_MAX_TOKEN_LENGTH + 2];
   memset(oversized, 'x', sizeof(oversized) - 1);

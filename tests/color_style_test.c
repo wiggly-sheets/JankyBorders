@@ -142,9 +142,23 @@ static void test_positions_state_and_toggles(void) {
 
   assert(parse_one(&settings, "stack_color=0xffff00ff")
          == BORDER_UPDATE_MASK_ALL);
-  assert(settings.stack_color_override);
-  assert(settings.stack_color == 0xffff00ff);
+  assert(settings.state_color_set[BORDER_WINDOW_STATE_STACK]);
+  assert(settings.state_color[BORDER_WINDOW_STATE_STACK] == 0xffff00ff);
+  assert(settings_state_color(&settings, BORDER_WINDOW_STATE_STACK)
+         == 0xffff00ff);
+  assert(settings_state_color_override(&settings,
+                                       BORDER_WINDOW_STATE_STACK));
+  assert(!settings_state_color_override(&settings,
+                                        BORDER_WINDOW_STATE_FLOATING));
+  assert(!settings_state_color_override(&settings,
+                                        BORDER_WINDOW_STATE_BSP));
 
+  assert(parse_one(&settings, "state=stack") == 0);
+  assert(settings.window_state == BORDER_WINDOW_STATE_NONE);
+
+  assert(parse_one(&settings, "apply-to=42")
+         == BORDER_UPDATE_MASK_SETTING);
+  assert(settings.apply_to == 42);
   assert(parse_one(&settings, "state=stack")
          == BORDER_UPDATE_MASK_WINDOW_STATE);
   assert(settings.window_state == BORDER_WINDOW_STATE_STACK);
@@ -300,8 +314,8 @@ static void test_state_background_overrides(void) {
   assert(settings.active_blur_override);
   assert_close(border_background_blur_radius(&settings, true), 7.5f);
 
-  assert(border_should_update_background_placement(true, false, false));
-  assert(!border_should_update_background_placement(false, true, true));
+  assert(border_should_update_background_placement(true));
+  assert(!border_should_update_background_placement(false));
 }
 
 static void test_multi_stop_gradients(void) {
