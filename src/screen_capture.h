@@ -8,8 +8,6 @@ enum screen_capture_permission_status {
   SCREEN_CAPTURE_PERMISSION_GRANTED,
 };
 
-// Status is a read-only preflight. Only the explicitly named request helper
-// may display macOS permission UI.
+// Status is a read-only preflight.
 enum screen_capture_permission_status screen_capture_permission_status(void);
 bool screen_capture_permission_allowed(void);
-bool screen_capture_permission_request(void);

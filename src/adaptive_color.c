@@ -162,6 +162,124 @@ bool adaptive_color_switch_confirmation_accept(
   return false;
 }
 
+static int adaptive_color_rect_is_valid(
+    struct adaptive_color_rect rect) {
+  return isfinite(rect.x)
+         && isfinite(rect.y)
+         && isfinite(rect.width)
+         && isfinite(rect.height)
+         && rect.width > 0.0
+         && rect.height > 0.0;
+}
+
+bool adaptive_color_map_frame_to_capture(
+    struct adaptive_color_rect display,
+    struct adaptive_color_rect window_frame,
+    size_t image_width,
+    size_t image_height,
+    struct adaptive_color_capture_mapping* mapping) {
+  if (!mapping) return false;
+  memset(mapping, 0, sizeof(*mapping));
+  if (!image_width || !image_height
+      || !adaptive_color_rect_is_valid(display)
+      || !adaptive_color_rect_is_valid(window_frame)) {
+    return false;
+  }
+
+  double x_begin = fmax(display.x, window_frame.x);
+  double y_begin = fmax(display.y, window_frame.y);
+  double x_end = fmin(display.x + display.width,
+                      window_frame.x + window_frame.width);
+  double y_end = fmin(display.y + display.height,
+                      window_frame.y + window_frame.height);
+  if (x_end <= x_begin || y_end <= y_begin) return false;
+
+  mapping->sample_rect = (struct adaptive_color_rect){
+    .x = (x_begin - display.x) / display.width * (double)image_width,
+    .y = (y_begin - display.y) / display.height * (double)image_height,
+    .width = (x_end - x_begin) / display.width * (double)image_width,
+    .height = (y_end - y_begin) / display.height * (double)image_height,
+  };
+  mapping->normalized_rect = (struct adaptive_color_rect){
+    .x = (x_begin - window_frame.x) / window_frame.width
+         * (double)ADAPTIVE_COLOR_IMAGE_WIDTH,
+    .y = (y_begin - window_frame.y) / window_frame.height
+         * (double)ADAPTIVE_COLOR_IMAGE_HEIGHT,
+    .width = (x_end - x_begin) / window_frame.width
+             * (double)ADAPTIVE_COLOR_IMAGE_WIDTH,
+    .height = (y_end - y_begin) / window_frame.height
+             * (double)ADAPTIVE_COLOR_IMAGE_HEIGHT,
+  };
+  return true;
+}
+
+enum adaptive_color_status adaptive_color_extract_capture_rect(
+    const uint8_t* pixels,
+    size_t pixels_size,
+    size_t width,
+    size_t height,
+    size_t bytes_per_row,
+    const struct adaptive_color_capture_mapping* mapping,
+    uint8_t* out,
+    size_t out_size) {
+  if (!pixels || !mapping || !out) {
+    return ADAPTIVE_COLOR_INVALID_ARGUMENT;
+  }
+  size_t required_out = (size_t)ADAPTIVE_COLOR_IMAGE_WIDTH
+                        * ADAPTIVE_COLOR_IMAGE_HEIGHT * 4u;
+  if (out_size < required_out) return ADAPTIVE_COLOR_BUFFER_TOO_SMALL;
+  if (!width || !height) return ADAPTIVE_COLOR_INVALID_DIMENSIONS;
+  if (!adaptive_color_rect_is_valid(mapping->sample_rect)
+      || !adaptive_color_rect_is_valid(mapping->normalized_rect)) {
+    return ADAPTIVE_COLOR_INVALID_ARGUMENT;
+  }
+  const struct adaptive_color_rect sample = mapping->sample_rect;
+  if (sample.x < 0.0 || sample.y < 0.0
+      || sample.x + sample.width > (double)width
+      || sample.y + sample.height > (double)height) {
+    return ADAPTIVE_COLOR_INVALID_DIMENSIONS;
+  }
+  if (width > SIZE_MAX / 4u) return ADAPTIVE_COLOR_SIZE_OVERFLOW;
+  if (bytes_per_row < width * 4u) return ADAPTIVE_COLOR_INVALID_STRIDE;
+  if ((height - 1u) > (SIZE_MAX - width * 4u) / bytes_per_row) {
+    return ADAPTIVE_COLOR_SIZE_OVERFLOW;
+  }
+  if (pixels_size < (height - 1u) * bytes_per_row + width * 4u) {
+    return ADAPTIVE_COLOR_BUFFER_TOO_SMALL;
+  }
+
+  memset(out, 0, required_out);
+  const struct adaptive_color_rect normalized = mapping->normalized_rect;
+  for (size_t dst_y = 0; dst_y < ADAPTIVE_COLOR_IMAGE_HEIGHT; ++dst_y) {
+    double center_y = (double)dst_y + 0.5;
+    if (center_y < normalized.y
+        || center_y >= normalized.y + normalized.height) {
+      continue;
+    }
+    double source_y = sample.y
+                      + (center_y - normalized.y) / normalized.height
+                        * sample.height;
+    size_t src_y = (size_t)floor(source_y);
+    if (src_y >= height) src_y = height - 1u;
+    for (size_t dst_x = 0; dst_x < ADAPTIVE_COLOR_IMAGE_WIDTH; ++dst_x) {
+      double center_x = (double)dst_x + 0.5;
+      if (center_x < normalized.x
+          || center_x >= normalized.x + normalized.width) {
+        continue;
+      }
+      double source_x = sample.x
+                        + (center_x - normalized.x) / normalized.width
+                          * sample.width;
+      size_t src_x = (size_t)floor(source_x);
+      if (src_x >= width) src_x = width - 1u;
+      memcpy(out + (dst_y * ADAPTIVE_COLOR_IMAGE_WIDTH + dst_x) * 4u,
+             pixels + src_y * bytes_per_row + src_x * 4u,
+             4u);
+    }
+  }
+  return ADAPTIVE_COLOR_OK;
+}
+
 enum adaptive_color_status adaptive_color_select(
     const struct adaptive_color_palette* palette,
     double luminance,
@@ -327,14 +445,12 @@ enum adaptive_color_status adaptive_color_analyze_bgra_with_palette(
 
     uint8_t side_mask = ADAPTIVE_COLOR_SIDE_MASK(side);
     double luminance = median_luminance(samples, sample_count);
-    next.luminance[side] = luminance;
     next.sampled_mask |= side_mask;
     if (palette->uniform) {
       side_luminances[sampled_side_count++] = luminance;
       continue;
     }
 
-    uint32_t old_effective_color = next.colors[side];
     status = adaptive_color_select(
         palette,
         luminance,
@@ -343,9 +459,6 @@ enum adaptive_color_status adaptive_color_analyze_bgra_with_palette(
         &next.colors[side]);
     if (status != ADAPTIVE_COLOR_OK) return status;
     next.cache_mask |= side_mask;
-    if (next.colors[side] != old_effective_color) {
-      next.changed_mask |= side_mask;
-    }
   }
 
   if (palette->uniform && sampled_side_count > 0) {
@@ -370,9 +483,6 @@ enum adaptive_color_status adaptive_color_analyze_bgra_with_palette(
                                    &color);
     if (status != ADAPTIVE_COLOR_OK) return status;
     for (size_t side = 0; side < ADAPTIVE_COLOR_SIDE_COUNT; ++side) {
-      if (next.colors[side] != color) {
-        next.changed_mask |= ADAPTIVE_COLOR_SIDE_MASK(side);
-      }
       next.colors[side] = color;
     }
     next.cache_mask = ADAPTIVE_COLOR_ALL_SIDES_MASK;
@@ -380,25 +490,4 @@ enum adaptive_color_status adaptive_color_analyze_bgra_with_palette(
 
   *result = next;
   return ADAPTIVE_COLOR_OK;
-}
-
-enum adaptive_color_status adaptive_color_analyze_bgra(
-    const uint8_t* pixels,
-    size_t pixels_size,
-    size_t width,
-    size_t height,
-    size_t bytes_per_row,
-    const struct adaptive_color_cache* previous,
-    const uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT],
-    struct adaptive_color_result* result) {
-  return adaptive_color_analyze_bgra_with_palette(
-      pixels,
-      pixels_size,
-      width,
-      height,
-      bytes_per_row,
-      &ADAPTIVE_COLOR_PALETTE_BLACK_WHITE,
-      previous,
-      fallback,
-      result);
 }

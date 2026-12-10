@@ -15,10 +15,3 @@ bool screen_capture_permission_allowed(void) {
   return screen_capture_permission_status()
          == SCREEN_CAPTURE_PERMISSION_GRANTED;
 }
-
-bool screen_capture_permission_request(void) {
-  if (__builtin_available(macOS 10.15, *)) {
-    return CGRequestScreenCaptureAccess();
-  }
-  return false;
-}

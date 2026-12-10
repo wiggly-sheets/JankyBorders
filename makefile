@@ -3,9 +3,13 @@ FILES = src/main.c src/parse.c src/mach.c src/hashtable.c src/events.c src/windo
 DEPS = $(wildcard src/*.h src/misc/*.h)
 LIBS = -framework AppKit -framework CoreVideo -framework QuartzCore -framework ScreenCaptureKit -F/System/Library/PrivateFrameworks/ -framework SkyLight
 
-CFLAGS ?= -std=c99 -O3 -g -DADAPTIVE_COLOR_ENABLED
-DEBUG_CFLAGS ?= -std=c99 -O0 -g -DDEBUG -DADAPTIVE_COLOR_ENABLED
-TEST_CFLAGS ?= -std=c99 -O0 -g
+CFLAGS ?= -std=c99 -O3 -g
+# Caller-supplied CFLAGS must not drop adaptive color.
+override CFLAGS += -DADAPTIVE_COLOR_ENABLED
+DEBUG_CFLAGS ?= -std=c99 -O0 -g -DDEBUG
+# Caller-supplied DEBUG_CFLAGS must not drop adaptive color either.
+override DEBUG_CFLAGS += -DADAPTIVE_COLOR_ENABLED
+TEST_CFLAGS ?= -std=c99 -O0 -g -DADAPTIVE_COLOR_ENABLED
 TEST_LDFLAGS ?=
 SANITIZER_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 
@@ -25,7 +29,8 @@ TEST_BINS = \
 	$(TEST_BIN_DIR)/message-payload \
 	$(TEST_BIN_DIR)/config-execution \
 	$(TEST_BIN_DIR)/mach-message \
-	$(TEST_BIN_DIR)/renderer-swap
+	$(TEST_BIN_DIR)/renderer-swap \
+	$(TEST_BIN_DIR)/adaptive-color
 
 .PHONY: all debug test asan check clean install-service update-service service-start service-stop service-restart service-status uninstall-service $(TEST_BINS)
 
@@ -36,7 +41,7 @@ bin/borders: $(FILES) $(DEPS) | bin
 
 debug: bin/debug
 
-bin/debug: $(FILES) | bin
+bin/debug: $(FILES) $(DEPS) | bin
 	$(CC) $(DEBUG_CFLAGS) $(FILES) -o $@ $(LIBS)
 
 test: $(TEST_BINS)
@@ -47,7 +52,7 @@ asan: TEST_LDFLAGS += $(SANITIZER_FLAGS)
 asan: test
 
 check:
-	$(CC) -std=c99 -O0 -Wall -Wextra -fsyntax-only $(FILES)
+	$(CC) -std=c99 -O0 -Wall -Wextra -DADAPTIVE_COLOR_ENABLED -fsyntax-only $(FILES)
 
 install-service: bin/borders
 	scripts/local-service install
@@ -76,7 +81,7 @@ $(TEST_BIN_DIR)/border-radius: tests/border_radius_test.c | $(TEST_BIN_DIR)
 $(TEST_BIN_DIR)/color-style: tests/color_style_test.c src/hashtable.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
-$(TEST_BIN_DIR)/animation-focus: tests/animation_focus_test.c src/hashtable.c | $(TEST_BIN_DIR)
+$(TEST_BIN_DIR)/animation-focus: tests/animation_focus_test.c src/hashtable.c src/adaptive_color.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
 $(TEST_BIN_DIR)/animation-tick: tests/animation_tick_test.c | $(TEST_BIN_DIR)
@@ -85,7 +90,7 @@ $(TEST_BIN_DIR)/animation-tick: tests/animation_tick_test.c | $(TEST_BIN_DIR)
 $(TEST_BIN_DIR)/animation-parse: tests/animation_parse_test.c src/hashtable.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
-$(TEST_BIN_DIR)/windows-regression: tests/windows_regression_test.c src/hashtable.c | $(TEST_BIN_DIR)
+$(TEST_BIN_DIR)/windows-regression: tests/windows_regression_test.c src/hashtable.c src/adaptive_color.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) -ffunction-sections $^ $(TEST_LDFLAGS) -Wl,-dead_strip $(LIBS) -o $@
 
 $(TEST_BIN_DIR)/shimmer-state: tests/shimmer_state_test.c | $(TEST_BIN_DIR)
@@ -113,6 +118,9 @@ $(TEST_BIN_DIR)/mach-message: tests/mach_message_test.c src/mach.c | $(TEST_BIN_
 	$(CC) $(TEST_CFLAGS) $^ $(TEST_LDFLAGS) $(LIBS) -o $@
 
 $(TEST_BIN_DIR)/renderer-swap: tests/renderer_swap_test.c src/adaptive_color.c | $(TEST_BIN_DIR)
+	$(CC) $(TEST_CFLAGS) $^ $(TEST_LDFLAGS) $(LIBS) -o $@
+
+$(TEST_BIN_DIR)/adaptive-color: tests/adaptive_color_test.c src/adaptive_color.c | $(TEST_BIN_DIR)
 	$(CC) $(TEST_CFLAGS) $^ $(TEST_LDFLAGS) $(LIBS) -o $@
 
 bin:

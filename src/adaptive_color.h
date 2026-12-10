@@ -95,17 +95,11 @@ struct adaptive_color_result {
   /* Resolved colors: fresh sample, then previous cache, then fallback. */
   uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT];
 
-  /* Only meaningful for sides present in sampled_mask. */
-  double luminance[ADAPTIVE_COLOR_SIDE_COUNT];
-
   /* Sides with enough valid pixels in this image. */
   uint8_t sampled_mask;
 
   /* Sides that may be copied into adaptive_color_cache after this call. */
   uint8_t cache_mask;
-
-  /* Sides whose resolved color differs from the previous effective color. */
-  uint8_t changed_mask;
 };
 
 /*
@@ -115,16 +109,6 @@ struct adaptive_color_result {
  * row padding is supported through bytes_per_row. previous may be NULL. On an
  * error, result is left untouched.
  */
-enum adaptive_color_status adaptive_color_analyze_bgra(
-    const uint8_t* pixels,
-    size_t pixels_size,
-    size_t width,
-    size_t height,
-    size_t bytes_per_row,
-    const struct adaptive_color_cache* previous,
-    const uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT],
-    struct adaptive_color_result* result);
-
 /*
  * Palette-aware entry point. A cached color participates in hysteresis only
  * when it matches one of the supplied palette colors. An unknown cached color
@@ -141,6 +125,50 @@ enum adaptive_color_status adaptive_color_analyze_bgra_with_palette(
     const struct adaptive_color_cache* previous,
     const uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT],
     struct adaptive_color_result* result);
+
+/*
+ * Rectangle in points, sharing one coordinate space. Display and window
+ * rects for ScreenCaptureKit use global display coordinates (origin upper
+ * left of main display, y down); sample_rect uses captured-image pixels.
+ */
+struct adaptive_color_rect {
+  double x;
+  double y;
+  double width;
+  double height;
+};
+
+/*
+ * sample_rect is frame ∩ display mapped into captured-image pixels.
+ * normalized_rect is the same intersection mapped into the fixed
+ * 128x128 analysis image. Area outside normalized_rect stays transparent,
+ * so sides outside the display have no samples and keep fallback colors.
+ */
+struct adaptive_color_capture_mapping {
+  struct adaptive_color_rect sample_rect;
+  struct adaptive_color_rect normalized_rect;
+};
+
+bool adaptive_color_map_frame_to_capture(
+    struct adaptive_color_rect display,
+    struct adaptive_color_rect window_frame,
+    size_t image_width,
+    size_t image_height,
+    struct adaptive_color_capture_mapping* mapping);
+
+/*
+ * Copy sample_rect from a BGRA capture into out as a nearest-neighbor
+ * 128x128 BGRA image. out_size must cover the whole output image.
+ */
+enum adaptive_color_status adaptive_color_extract_capture_rect(
+    const uint8_t* pixels,
+    size_t pixels_size,
+    size_t width,
+    size_t height,
+    size_t bytes_per_row,
+    const struct adaptive_color_capture_mapping* mapping,
+    uint8_t* out,
+    size_t out_size);
 
 /* Select one palette color for an already-computed linear-sRGB luminance. */
 enum adaptive_color_status adaptive_color_select(
