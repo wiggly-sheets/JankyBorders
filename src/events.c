@@ -83,80 +83,65 @@ static inline void schedule_space_update(uint64_t delay_us) {
 #define SWAP_STORM_NS (30 * NSEC_PER_MSEC)
 #define MOVE_RESIZE_JOIN_NS (10 * NSEC_PER_MSEC)
 #define SWAP_QUIET_US 50000
+/* schedule_coalesced takes delay_us; resize redraw coalesces over 12 ms. */
+#define RESIZE_COALESCE_US 12000
 #define SWAP_MAX_WIDS 8
 
-static struct coalesced_job g_resize_job;
-static uint32_t g_resize_wids[SWAP_MAX_WIDS];
-static int g_resize_count;
+struct pending_batch {
+  uint32_t wids[SWAP_MAX_WIDS];
+  int count;
+};
 
-static bool resize_pending_add(uint32_t wid) {
-  for (int i = 0; i < g_resize_count; ++i) {
-    if (g_resize_wids[i] == wid) return true;
+static bool pending_batch_add(struct pending_batch* batch, uint32_t wid) {
+  for (int i = 0; i < batch->count; ++i) {
+    if (batch->wids[i] == wid) return true;
   }
-  if (g_resize_count >= SWAP_MAX_WIDS) return false;
-  g_resize_wids[g_resize_count++] = wid;
+  if (batch->count >= SWAP_MAX_WIDS) return false;
+  batch->wids[batch->count++] = wid;
   return true;
 }
 
-static void resize_flush(void) {
+static void pending_batch_flush(struct pending_batch* batch) {
   uint32_t wids[SWAP_MAX_WIDS];
-  int count = g_resize_count > SWAP_MAX_WIDS ? SWAP_MAX_WIDS : g_resize_count;
-  memcpy(wids, g_resize_wids, (size_t)count * sizeof(uint32_t));
-  g_resize_count = 0;
+  int count = batch->count;
+  memcpy(wids, batch->wids, (size_t)count * sizeof(uint32_t));
+  batch->count = 0;
   for (int i = 0; i < count; ++i) {
     struct border* border = table_find(&g_windows, &wids[i]);
     if (border) border_update(border, false);
   }
 }
+
+static struct coalesced_job g_resize_job;
+static struct pending_batch g_resize_batch;
 
 // Live resize delivers far more events than the frame rate. Redraw at most
 // once per ~12 ms, keeping the last window of a drag for the trailing run.
 static void resize_defer(uint32_t wid) {
-  if (!resize_pending_add(wid)) {
+  if (!pending_batch_add(&g_resize_batch, wid)) {
     struct border* border = table_find(&g_windows, &wid);
     if (border) border_update(border, false);
     return;
   }
-  schedule_coalesced(&g_resize_job, 12000, ^{
-    resize_flush();
+  schedule_coalesced(&g_resize_job, RESIZE_COALESCE_US, ^{
+    pending_batch_flush(&g_resize_batch);
   });
 }
 
 static struct coalesced_job g_swap_job;
-static uint32_t g_swap_wids[SWAP_MAX_WIDS];
-static int g_swap_count;
+static struct pending_batch g_swap_batch;
 static uint32_t g_last_move_wid;
 static uint64_t g_last_move_time;
 
-static bool swap_pending_add(uint32_t wid) {
-  for (int i = 0; i < g_swap_count; ++i) {
-    if (g_swap_wids[i] == wid) return true;
-  }
-  if (g_swap_count >= SWAP_MAX_WIDS) return false;
-  g_swap_wids[g_swap_count++] = wid;
-  return true;
-}
-
-static void swap_flush(void) {
-  uint32_t wids[SWAP_MAX_WIDS];
-  int count = g_swap_count > SWAP_MAX_WIDS ? SWAP_MAX_WIDS : g_swap_count;
-  memcpy(wids, g_swap_wids, (size_t)count * sizeof(uint32_t));
-  g_swap_count = 0;
-  for (int i = 0; i < count; ++i) {
-    struct border* border = table_find(&g_windows, &wids[i]);
-    if (border) border_update(border, false);
-  }
-}
-
 static void swap_defer(struct table* windows, uint32_t wid) {
-  if (!swap_pending_add(wid)) {
+  if (!pending_batch_add(&g_swap_batch, wid)) {
     struct border* border = table_find(windows, &wid);
     if (border) border_update(border, false);
     return;
   }
   windows_window_hide(windows, wid);
   schedule_coalesced(&g_swap_job, SWAP_QUIET_US, ^{
-    swap_flush();
+    pending_batch_flush(&g_swap_batch);
   });
 }
 

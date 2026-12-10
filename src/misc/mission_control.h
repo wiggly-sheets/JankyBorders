@@ -28,23 +28,33 @@ static CFAbsoluteTime g_mc_last_space_change = 0;
 
 static int mission_control_find_backdrop(uint32_t wid);
 
-static bool mission_control_is_backdrop(int cid, uint32_t wid) {
+// Resolves a window's owner process name. When debug_label is non-NULL, each
+// failure stage logs one line under that label; the tiny-bounds recognizer
+// passes NULL and stays silent, as before.
+static bool mc_owner_proc_name(int cid, uint32_t wid, const char *debug_label,
+                               char *name, size_t size) {
   int wid_cid = 0;
-  SLSGetWindowOwner(cid, wid, &wid_cid);
-  if (!wid_cid) {
-    debug("MC candidate %u: no owner connection\n", wid);
+  if (SLSGetWindowOwner(cid, wid, &wid_cid) != kCGErrorSuccess || !wid_cid) {
+    if (debug_label) debug("%s %u: no owner connection\n", debug_label, wid);
     return false;
   }
   pid_t pid = 0;
-  SLSConnectionGetPID(wid_cid, &pid);
-  if (!pid) {
-    debug("MC candidate %u: no owner pid\n", wid);
+  if (SLSConnectionGetPID(wid_cid, &pid) != kCGErrorSuccess || !pid) {
+    if (debug_label) debug("%s %u: no owner pid\n", debug_label, wid);
     return false;
   }
+  if (proc_name(pid, name, size) <= 0) {
+    if (debug_label) {
+      debug("%s %u: unresolved owner pid %d\n", debug_label, wid, pid);
+    }
+    return false;
+  }
+  return true;
+}
 
+static bool mission_control_is_backdrop(int cid, uint32_t wid) {
   char name[PROC_PIDPATHINFO_MAXSIZE] = {0};
-  if (proc_name(pid, name, sizeof(name)) <= 0) {
-    debug("MC candidate %u: unresolved owner pid %d\n", wid, pid);
+  if (!mc_owner_proc_name(cid, wid, "MC candidate", name, sizeof(name))) {
     return false;
   }
 
@@ -82,16 +92,8 @@ static int mission_control_find_backdrop(uint32_t wid) {
 
 static bool mission_control_window_manager_with_tiny_bounds(int cid,
                                                              uint32_t wid) {
-  int wid_cid = 0;
-  if (SLSGetWindowOwner(cid, wid, &wid_cid) != kCGErrorSuccess || !wid_cid) {
-    return false;
-  }
-  pid_t pid = 0;
-  if (SLSConnectionGetPID(wid_cid, &pid) != kCGErrorSuccess || !pid) {
-    return false;
-  }
   char name[PROC_PIDPATHINFO_MAXSIZE] = {0};
-  if (proc_name(pid, name, sizeof(name)) <= 0
+  if (!mc_owner_proc_name(cid, wid, NULL, name, sizeof(name))
       || strcmp(name, MISSION_CONTROL_OWNER) != 0) {
     return false;
   }
@@ -100,6 +102,10 @@ static bool mission_control_window_manager_with_tiny_bounds(int cid,
   return bounds.size.width <= 1.0 && bounds.size.height <= 1.0;
 }
 
+// Mission Control audition poll (mission_control_backdrop_on_screen):
+// deliberately loose — any surface at least half the largest display in
+// both dimensions counts as "Mission Control is up". Identifying the
+// actual backdrop is stricter: mission_control_covers_display().
 static bool mission_control_display_covered(CGRect bounds) {
   uint32_t count = 0;
   if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) {

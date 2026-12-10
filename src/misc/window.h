@@ -39,6 +39,52 @@ static inline bool window_suitable(CFTypeRef iterator) {
          && !(tags & WINDOW_TAG_IGNORES_CYCLE);
 }
 
+typedef bool sls_window_scan_callback(int cid, CFTypeRef iterator, void* ctx);
+
+// The caller keeps ownership of spaces. Returns the listed window count,
+// or -1 when SkyLight returned no window list. Callback false stops.
+static inline int sls_foreach_window(int cid,
+                                    uint32_t owner,
+                                    CFArrayRef spaces,
+                                    sls_window_scan_callback* callback,
+                                    void* ctx) {
+  if (!callback) return -1;
+  uint64_t set_tags = 1;
+  uint64_t clear_tags = 0;
+  CFArrayRef window_list = SLSCopyWindowsWithOptionsAndTags(cid,
+                                                            owner,
+                                                            spaces,
+                                                            0x2,
+                                                            &set_tags,
+                                                            &clear_tags);
+  if (!window_list) return -1;
+  int listed = (int)CFArrayGetCount(window_list);
+  if (listed == 0) {
+    CFRelease(window_list);
+    return 0;
+  }
+  CFTypeRef query = SLSWindowQueryWindows(cid, window_list, 0x0);
+  CFRelease(window_list);
+  if (!query) return listed;
+  CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+  CFRelease(query);
+  if (!iterator) return listed;
+  while (SLSWindowIteratorAdvance(iterator)) {
+    if (!callback(cid, iterator, ctx)) break;
+  }
+  CFRelease(iterator);
+  return listed;
+}
+
+static bool get_front_window_scan_callback(int cid,
+                                           CFTypeRef iterator,
+                                           void* ctx) {
+  (void)cid;
+  if (!window_suitable(iterator)) return true;
+  *(uint32_t*)ctx = SLSWindowIteratorGetWindowID(iterator);
+  return false;
+}
+
 static inline uint64_t window_tags(int cid, uint32_t wid) {
   uint64_t tags = 0;
   CFArrayRef window_ref = cfarray_of_cfnumbers(&wid,
@@ -70,41 +116,17 @@ static inline uint32_t get_front_window(int cid) {
   int target_cid;
   SLSGetConnectionIDForPSN(cid, &psn, &target_cid);
 
-  uint64_t set_tags = 1;
-  uint64_t clear_tags = 0;
   CFArrayRef space_list_ref = cfarray_of_cfnumbers(&active_sid,
                                                    sizeof(uint64_t),
                                                    1,
                                                    kCFNumberSInt64Type);
 
-  CFArrayRef window_list = SLSCopyWindowsWithOptionsAndTags(cid,
-                                                            target_cid,
-                                                            space_list_ref,
-                                                            0x2,
-                                                            &set_tags,
-                                                            &clear_tags    );
-  if (window_list) {
-    uint32_t window_count = CFArrayGetCount(window_list);
-    if (window_count > 0) {
-      CFTypeRef query = SLSWindowQueryWindows(cid, window_list, 0x0);
-      if (query) {
-        CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-        if (iterator && SLSWindowIteratorGetCount(iterator) > 0) {
-          while (SLSWindowIteratorAdvance(iterator)) {
-            if (window_suitable(iterator)) {
-              wid = SLSWindowIteratorGetWindowID(iterator);
-              break;
-            }
-          }
-        }
-        if (iterator) CFRelease(iterator);
-        CFRelease(query);
-      }
-    } else {
-      debug("Empty window list\n");
-    }
-    CFRelease(window_list);
-  }
+  int listed = sls_foreach_window(cid,
+                                  target_cid,
+                                  space_list_ref,
+                                  get_front_window_scan_callback,
+                                  &wid);
+  if (listed == 0) debug("Empty window list\n");
   CFRelease(space_list_ref);
   return wid;
 }

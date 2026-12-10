@@ -113,3 +113,35 @@ void* table_find(struct table* table, void* key) {
   struct bucket* bucket = *table_get_bucket(table, key);
   return bucket ? bucket->value : NULL;
 }
+
+void table_foreach(struct table* table, table_foreach_callback* callback, void* ctx) {
+  if (!table || !table->buckets || !callback) return;
+  for (int i = 0; i < table->capacity; ++i) {
+    struct bucket* bucket = table->buckets[i];
+    while (bucket) {
+      struct bucket* next = bucket->next;
+      if (!callback(bucket->key, bucket->value, ctx)) return;
+      bucket = next;
+    }
+  }
+}
+
+// keep returning false unlinks the entry and frees its key and bucket.
+// The value stays owned by the caller, matching table_remove.
+void table_retain_if(struct table* table, table_retain_callback* keep, void* ctx) {
+  if (!table || !table->buckets || !keep) return;
+  for (int i = 0; i < table->capacity; ++i) {
+    struct bucket** bucket = &table->buckets[i];
+    while (*bucket) {
+      struct bucket* current = *bucket;
+      if (keep(current->key, current->value, ctx)) {
+        bucket = &current->next;
+      } else {
+        *bucket = current->next;
+        free(current->key);
+        free(current);
+        --table->count;
+      }
+    }
+  }
+}

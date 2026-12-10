@@ -32,9 +32,38 @@ static int notification_count;
 static uint32_t notified_windows[2048];
 
 struct settings* border_get_settings(struct border* border) {
-  return border->setting_override.enabled
+  return border->has_override
          ? &border->setting_override
          : &g_settings;
+}
+
+// Adaptive capture is never exercised in these tests; stubs keep the
+// -dead_strip link free of edge_sampler/border dependencies.
+void edge_sampler_capture(uint32_t wid,
+                          uint64_t generation,
+                          const struct adaptive_color_palette* palette,
+                          const struct adaptive_color_cache* previous,
+                          const uint32_t fallback[ADAPTIVE_COLOR_SIDE_COUNT],
+                          edge_sampler_callback callback,
+                          void* context) {
+  (void)wid;
+  (void)generation;
+  (void)palette;
+  (void)previous;
+  (void)fallback;
+  (void)callback;
+  (void)context;
+}
+
+void border_adaptive_fallback_colors(
+    struct border* border,
+    struct settings* settings,
+    const struct color_style* style,
+    uint32_t colors[ADAPTIVE_COLOR_SIDE_COUNT]) {
+  (void)border;
+  (void)settings;
+  (void)style;
+  for (int i = 0; i < ADAPTIVE_COLOR_SIDE_COUNT; i++) colors[i] = 0;
 }
 
 #define TEST_MC_WID            42u
@@ -307,7 +336,7 @@ static void test_slide_uses_each_border_position(void) {
     .border_position = BORDER_POSITION_OUTSIDE,
   };
   new_border.setting_override = g_settings;
-  new_border.setting_override.enabled = true;
+  new_border.has_override = true;
   new_border.setting_override.border_position = BORDER_POSITION_INSIDE;
 
   ticker_start_count = 0;

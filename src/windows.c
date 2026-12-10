@@ -6,7 +6,6 @@
 #include <QuartzCore/QuartzCore.h>
 #include <CoreFoundation/CoreFoundation.h>
 #ifdef ADAPTIVE_COLOR_ENABLED
-#include "adaptive_lifecycle.h"
 #include "edge_sampler.h"
 #include <time.h>
 #endif
@@ -27,14 +26,72 @@ static int windows_space_window_count(int cid, uint64_t sid);
 #define ADAPTIVE_RETRY_DELAY_MS UINT64_C(250)
 #define ADAPTIVE_MIN_CAPTURE_INTERVAL_MS UINT64_C(250)
 #define ADAPTIVE_COLOR_CONFIRM_DELAY_MS UINT64_C(250)
+#define ADAPTIVE_CAPTURE_WATCHDOG_MS UINT64_C(2000)
 #define ADAPTIVE_NS_PER_MS UINT64_C(1000000)
 
 #ifdef ADAPTIVE_COLOR_ENABLED
+
+struct adaptive_capture_token {
+  uint32_t wid;
+  uint64_t generation;
+};
+
+struct adaptive_pending_capture {
+  bool valid;
+  struct adaptive_capture_token token;
+  uint64_t serial;
+  uint64_t ready_at_ns;
+  unsigned int retry_count;
+};
+
+static uint64_t adaptive_lifecycle_next_nonzero(uint64_t value) {
+  ++value;
+  return value ? value : UINT64_C(1);
+}
+
+static void adaptive_pending_replace(
+    struct adaptive_pending_capture* pending,
+    struct adaptive_capture_token token,
+    uint64_t serial,
+    uint64_t ready_at_ns,
+    unsigned int retry_count) {
+  if (!pending) return;
+  pending->valid = true;
+  pending->token = token;
+  pending->serial = serial;
+  pending->ready_at_ns = ready_at_ns;
+  pending->retry_count = retry_count;
+}
+
+static void adaptive_pending_cancel_window(
+    struct adaptive_pending_capture* pending,
+    uint32_t wid) {
+  if (pending && pending->valid && pending->token.wid == wid) {
+    pending->valid = false;
+  }
+}
+
+static bool adaptive_capture_token_matches(
+    struct adaptive_capture_token token,
+    uint32_t border_wid,
+    uint64_t border_generation,
+    bool mode_enabled,
+    bool focused,
+    bool destroying) {
+  return mode_enabled
+         && focused
+         && !destroying
+         && token.wid != 0
+         && token.wid == border_wid
+         && token.generation != 0
+         && token.generation == border_generation;
+}
 
 static struct adaptive_pending_capture adaptive_pending;
 static struct adaptive_pending_capture adaptive_in_flight_request;
 static uint64_t adaptive_generation;
 static uint64_t adaptive_serial;
+static uint64_t adaptive_watchdog_serial;
 static uint64_t adaptive_last_capture_start_ns;
 static bool adaptive_capture_in_flight;
 static bool adaptive_attempts_disabled;
@@ -83,7 +140,8 @@ static bool windows_adaptive_token_is_current(
                      token,
                      border->target_wid,
                      border->adaptive_generation,
-                     adaptive_color_mode_is_enabled(g_settings.adaptive_color),
+                     adaptive_color_mode_is_enabled(
+                         border_get_settings(border)->adaptive_color),
                      border->focused,
                      border->is_destroyed);
   if (current_border) *current_border = matches ? border : NULL;
@@ -108,21 +166,21 @@ static void windows_adaptive_invalidate_border(struct border* border,
   }
 }
 
+static bool windows_adaptive_clear_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border) {
+    windows_adaptive_invalidate_border(border, true);
+    if (border->focused) border_update(border, true);
+  }
+  return true;
+}
+
 static void windows_adaptive_clear_all(struct table* windows) {
   adaptive_pending.valid = false;
   (void)windows_adaptive_next_serial();
-  if (!windows || !windows->buckets) return;
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border) {
-        windows_adaptive_invalidate_border(border, true);
-        if (border->focused) border_update(border, true);
-      }
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_adaptive_clear_callback, NULL);
 }
 
 static void windows_adaptive_disable_attempts(const char* reason) {
@@ -145,7 +203,17 @@ static void windows_adaptive_capture_complete(
     const struct edge_sampler_result* result,
     void* context) {
   (void)context;
+  // A late completion must not clear a newer in-flight capture.
+  if (result
+      && adaptive_capture_in_flight
+      && (result->wid != adaptive_in_flight_request.token.wid
+          || result->generation
+             != adaptive_in_flight_request.token.generation)) {
+    return;
+  }
   struct adaptive_pending_capture finished = adaptive_in_flight_request;
+  adaptive_watchdog_serial =
+      adaptive_lifecycle_next_nonzero(adaptive_watchdog_serial);
   adaptive_capture_in_flight = false;
   memset(&adaptive_in_flight_request, 0, sizeof(adaptive_in_flight_request));
 
@@ -171,7 +239,8 @@ static void windows_adaptive_capture_complete(
     uint8_t next_mask = result->analysis.cache_mask
                         & (uint8_t)((1u << ADAPTIVE_COLOR_SIDE_COUNT) - 1u);
     bool commit_result = true;
-    if (g_settings.adaptive_color == ADAPTIVE_COLOR_MODE_FOCUS) {
+    if (border_get_settings(border)->adaptive_color
+        == ADAPTIVE_COLOR_MODE_FOCUS) {
       struct adaptive_color_cache proposed = { .valid_mask = next_mask };
       memcpy(proposed.colors,
              result->analysis.colors,
@@ -249,7 +318,8 @@ static void windows_adaptive_capture_complete(
                  || result->status == EDGE_SAMPLER_ANALYSIS_FAILED)) {
     adaptive_color_switch_confirmation_reset(
         &border->adaptive_color_confirmation);
-    if (g_settings.adaptive_color != ADAPTIVE_COLOR_MODE_FOCUS
+    if (border_get_settings(border)->adaptive_color
+        != ADAPTIVE_COLOR_MODE_FOCUS
         && border->adaptive_color_cache.valid_mask) {
       border->adaptive_color_cache.valid_mask = 0;
       border->needs_redraw = true;
@@ -262,9 +332,48 @@ static void windows_adaptive_capture_complete(
   }
 }
 
+static void windows_adaptive_watchdog_expired(
+    uint64_t serial,
+    struct adaptive_capture_token token) {
+  if (!adaptive_capture_in_flight
+      || adaptive_watchdog_serial != serial
+      || adaptive_in_flight_request.token.wid != token.wid
+      || adaptive_in_flight_request.token.generation != token.generation) {
+    return;
+  }
+  adaptive_capture_in_flight = false;
+  memset(&adaptive_in_flight_request, 0, sizeof(adaptive_in_flight_request));
+  adaptive_watchdog_serial =
+      adaptive_lifecycle_next_nonzero(adaptive_watchdog_serial);
+  debug("Adaptive capture watchdog: wid=%u generation=%llu timed out\n",
+        token.wid,
+        (unsigned long long)token.generation);
+  if (adaptive_pending.valid) {
+    windows_adaptive_schedule_pump(adaptive_pending.serial, 0);
+  }
+}
+
+static void windows_adaptive_arm_watchdog(
+    struct adaptive_capture_token token) {
+  adaptive_watchdog_serial =
+      adaptive_lifecycle_next_nonzero(adaptive_watchdog_serial);
+  uint64_t serial = adaptive_watchdog_serial;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                               (int64_t)(ADAPTIVE_CAPTURE_WATCHDOG_MS
+                                         * ADAPTIVE_NS_PER_MS)),
+                 dispatch_get_main_queue(), ^{
+    windows_adaptive_watchdog_expired(serial, token);
+  });
+}
+
 static void windows_adaptive_capture_pump(uint64_t serial) {
   if (!adaptive_pending.valid || adaptive_pending.serial != serial) return;
-  if (!adaptive_color_mode_is_enabled(g_settings.adaptive_color)
+  struct border* pending_border = table_find(&g_windows,
+                                             &adaptive_pending.token.wid);
+  struct settings* pending_settings = pending_border
+                                      ? border_get_settings(pending_border)
+                                      : &g_settings;
+  if (!adaptive_color_mode_is_enabled(pending_settings->adaptive_color)
       || adaptive_attempts_disabled) {
     adaptive_pending.valid = false;
     return;
@@ -296,14 +405,15 @@ static void windows_adaptive_capture_pump(uint64_t serial) {
                                   &settings->active_window.layers[0],
                                   fallback);
   const struct adaptive_color_palette* palette = windows_adaptive_palette(
-      g_settings.adaptive_color);
+      settings->adaptive_color);
   if (!palette) return;
   debug("Adaptive capture mode=%d wid=%u\n",
-        (int)g_settings.adaptive_color,
+        (int)settings->adaptive_color,
         request.token.wid);
   adaptive_capture_in_flight = true;
   adaptive_in_flight_request = request;
   adaptive_last_capture_start_ns = now;
+  windows_adaptive_arm_watchdog(request.token);
   edge_sampler_capture(request.token.wid,
                        request.token.generation,
                        palette,
@@ -327,7 +437,7 @@ static void windows_adaptive_schedule_pump(uint64_t serial,
 static void windows_adaptive_schedule_border(struct border* border,
                                              uint64_t debounce_ms) {
   if (!border
-      || !adaptive_color_mode_is_enabled(g_settings.adaptive_color)
+      || !adaptive_color_mode_is_enabled(border_get_settings(border)->adaptive_color)
       || adaptive_attempts_disabled
       || !border->focused
       || border->is_destroyed) return;
@@ -362,8 +472,6 @@ extern CFArrayRef (*JBSLSWindowIteratorGetCornerRadii)(CFTypeRef);
 // third party overlays while Mission Control is open, so borders have to detect
 // the backdrop themselves.
 bool g_mission_control_active = false;
-
-static bool windows_border_shimmer_enabled(struct border* border);
 
 static char* window_copy_string(CFStringRef value) {
   if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return NULL;
@@ -518,23 +626,24 @@ static uint32_t windows_active_window_id(int cid) {
   return get_front_window(cid);
 }
 
-static void windows_remove_all_except(struct table* windows, uint32_t wid) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket** bucket = &windows->buckets[i];
-    while (*bucket) {
-      struct bucket* current = *bucket;
-      struct border* border = current->value;
-      if (border && border->target_wid != wid) {
-        *bucket = current->next;
-        free(current->key);
-        free(current);
-        --windows->count;
-        border_destroy(border);
-      } else {
-        bucket = &current->next;
-      }
-    }
+struct windows_remove_except_ctx {
+  uint32_t wid;
+};
+
+static bool windows_remove_except_keep_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_remove_except_ctx* scan = ctx;
+  struct border* border = value;
+  if (border && border->target_wid != scan->wid) {
+    border_destroy(border);
+    return false;
   }
+  return true;
+}
+
+static void windows_remove_all_except(struct table* windows, uint32_t wid) {
+  struct windows_remove_except_ctx scan = { .wid = wid };
+  table_retain_if(windows, windows_remove_except_keep_callback, &scan);
   windows_update_notifications(windows);
 }
 
@@ -549,11 +658,15 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
   static char pid_name_buffer[PROC_PIDPATHINFO_MAXSIZE];
   proc_name(pid, pid_name_buffer, sizeof(pid_name_buffer));
 
-  if (!g_settings.enabled
+  struct border* existing_border = table_find(windows, &wid);
+  struct settings* create_settings = existing_border
+                                     ? border_get_settings(existing_border)
+                                     : &g_settings;
+  if (!create_settings->enabled
       || pid == g_pid
-      || g_settings.border_style == BORDER_STYLE_NONE
+      || create_settings->border_style == BORDER_STYLE_NONE
       || !app_allowed(&g_settings, pid_name_buffer, wid, pid)) return false;
-  if (g_settings.active_only && wid != windows_active_window_id(cid)) return false;
+  if (create_settings->active_only && wid != windows_active_window_id(cid)) return false;
 
   CFArrayRef target_ref = cfarray_of_cfnumbers(&wid,
                                                sizeof(uint32_t),
@@ -568,7 +681,7 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
     if (iterator && SLSWindowIteratorGetCount(iterator) > 0) {
       if (SLSWindowIteratorAdvance(iterator)) {
         if (window_suitable(iterator)) {
-          struct border* border = table_find(windows, &wid);
+          struct border* border = existing_border;
           if (!border) {
             border = border_create();
             table_add(windows, &wid, border);
@@ -594,9 +707,9 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
           border->target_wid = wid;
           border->sid = sid;
           // Decide before the first draw so a one-window Space never flashes a border.
-          border->hidden_single_window = g_settings.hide_single_window
-            && windows_space_has_single_window_for_sid(sid);
-          if (g_settings.active_only) border->focused = true;
+          border->hidden_single_window = border_single_window_hidden(
+              border_get_settings(border), sid);
+          if (border_get_settings(border)->active_only) border->focused = true;
           else border->focused = (wid == windows_active_window_id(cid));
           border_invalidate_props(border);
           if (!border->hidden_single_window) border_update(border, false);
@@ -617,17 +730,15 @@ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
   return window_created;
 }
 
+static bool windows_remove_all_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  if (value) border_destroy(value);
+  return true;
+}
+
 static void windows_remove_all(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        border_destroy(border);
-      }
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_remove_all_callback, NULL);
   table_clear(windows);
   windows_update_notifications(windows);
 }
@@ -641,68 +752,64 @@ void windows_note_space_change(void) {
   windows_mission_control_note_space_change();
 }
 
-void windows_update_all(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border) {
-          border_invalidate_props(border);
-          border->needs_redraw = true;
-          border_update(border, false);
-        }
-      }
-      bucket = bucket->next;
-    }
+static bool windows_update_all_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border) {
+    border_invalidate_props(border);
+    border->needs_redraw = true;
+    border_update(border, false);
   }
+  return true;
+}
+
+void windows_update_all(struct table* windows) {
+  table_foreach(windows, windows_update_all_callback, NULL);
+}
+
+static bool windows_update_visibility_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border) border_update(border, false);
+  return true;
 }
 
 // Reorder borders back in without forcing a content redraw. Used after
 // Mission Control, where borders were only ordered out.
 void windows_update_visibility(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border) border_update(border, false);
-      }
-      bucket = bucket->next;
-    }
+  table_foreach(windows, windows_update_visibility_callback, NULL);
+}
+
+static bool windows_update_active_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border && border->focused) {
+    border->needs_redraw = true;
+    border_update(border, false);
   }
+  return true;
 }
 
 void windows_update_active(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border && border->focused) {
-          border->needs_redraw = true;
-          border_update(border, false);
-        }
-      }
-      bucket = bucket->next;
-    }
+  table_foreach(windows, windows_update_active_callback, NULL);
+}
+
+static bool windows_update_inactive_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border && !border->focused) {
+    border->needs_redraw = true;
+    border_update(border, false);
   }
+  return true;
 }
 
 void windows_update_inactive(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border && !border->focused) {
-          border->needs_redraw = true;
-          border_update(border, false);
-        }
-      }
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_update_inactive_callback, NULL);
 }
 
 void windows_window_update(struct table* windows, uint32_t wid) {
@@ -727,33 +834,33 @@ static float windows_border_frame_offset(const struct settings* settings) {
          : -border_max_extent(settings) - BORDER_PADDING;
 }
 
-static bool windows_border_shimmer_enabled(struct border* border) {
-  struct settings* settings = border_get_settings(border);
-  return border->focused
-         ? settings->shimmer_color_count >= 2
-         : settings->inactive_shimmer_color_count >= 2;
-}
-
 // One timer drives every fading border at display refresh, instead of one
 // 120 Hz dispatch source per border.
 static dispatch_source_t g_fade_ticker;
 static struct table* g_fade_windows;
 
+struct windows_fade_ctx {
+  bool active;
+};
+
+static bool windows_fade_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_fade_ctx* scan = ctx;
+  struct border* border = value;
+  if (border && border->fade_timer) {
+    border_update(border, false);
+    if (border->fade_timer) scan->active = true;
+  }
+  return true;
+}
+
 static void windows_fade_tick(void) {
   bool active = false;
   struct table* windows = g_fade_windows;
   if (!windows) return;
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border && border->fade_timer) {
-        border_update(border, false);
-        if (border->fade_timer) active = true;
-      }
-      bucket = bucket->next;
-    }
-  }
+  struct windows_fade_ctx fade_scan = {0};
+  table_foreach(windows, windows_fade_callback, &fade_scan);
+  active = fade_scan.active;
 
   if (!active && g_fade_ticker) {
     dispatch_source_cancel(g_fade_ticker);
@@ -783,59 +890,134 @@ static void windows_fade_start(struct table* windows, struct border* border) {
   border->fade_timer = g_fade_ticker;
 }
 
+struct windows_focus_scan_ctx {
+  uint32_t wid;
+  struct border* old_focus;
+  struct border* new_focus;
+};
+
+static bool windows_focus_scan_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_focus_scan_ctx* scan = ctx;
+  struct border* border = value;
+  if (!border) return true;
+  if (border->focused) scan->old_focus = border;
+  if (border->target_wid == scan->wid && !border->focused) {
+    scan->new_focus = border;
+  }
+  return true;
+}
+
+struct windows_focus_animated_ctx {
+  struct table* windows;
+  struct border* new_focus;
+  struct settings* new_settings;
+  struct settings* old_settings;
+  CFTimeInterval now;
+};
+
+static bool windows_focus_animated_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_focus_animated_ctx* scan = ctx;
+  struct border* border = value;
+  if (border && border->focused && border != scan->new_focus) {
+    windows_cancel_border_animation(border);
+    border->focused = false;
+    border->needs_redraw = true;
+    if (scan->new_settings->fade_duration > 0.0f) {
+      border->anim_start = scan->now;
+      windows_fade_start(scan->windows, border);
+    }
+    if (scan->old_settings->inactive_animation) {
+      border->animating = true;
+      border->anim_mode = scan->old_settings->inactive_animation;
+      border->anim_start = scan->now;
+      border->anim_duration = scan->old_settings->animation_duration;
+      border->anim_alpha = 1.0f;
+    } else {
+      border_update(border, false);
+    }
+  }
+  return true;
+}
+
+struct windows_focus_plain_ctx {
+  struct table* windows;
+  uint32_t wid;
+  bool found_window;
+  bool shimmer_enabled;
+};
+
+static bool windows_focus_plain_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_focus_plain_ctx* scan = ctx;
+  struct border* border = value;
+  if (!border) return true;
+  if (border->focused && border->target_wid != scan->wid) {
+    windows_cancel_border_animation(border);
+    border->focused = false;
+    border->needs_redraw = true;
+    border_invalidate_props(border);
+    struct settings* s = border_get_settings(border);
+    if (s->fade_duration > 0.0f) {
+      CFTimeInterval now = CACurrentMediaTime();
+      border->anim_start = now;
+      windows_fade_start(scan->windows, border);
+    }
+    border_update(border, false);
+  }
+  if (!border->focused && border->target_wid == scan->wid) {
+    windows_cancel_border_animation(border);
+    border->focused = true;
+    border->needs_redraw = true;
+    border_invalidate_props(border);
+    struct settings* s = border_get_settings(border);
+    if (s->fade_duration > 0.0f) {
+      CFTimeInterval now = CACurrentMediaTime();
+      border->anim_start = now;
+      windows_fade_start(scan->windows, border);
+    }
+    // Focus gain can drop the host to NONE: destroy the inactive
+    // companion synchronously so no dim lingers through debounce.
+    border_update(border, false);
+  }
+  if (border->target_wid == scan->wid) scan->found_window = true;
+  if (settings_continuous_animation_enabled(border_get_settings(border))) {
+    scan->shimmer_enabled = true;
+  }
+  return true;
+}
+
 static bool windows_window_focus_with_mouse_state(struct table* windows,
                                                   uint32_t wid,
                                                   bool mouse_down) {
   struct border* old_focus = NULL;
   struct border* new_focus = NULL;
 
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border->focused) old_focus = border;
-        if (border->target_wid == wid && !border->focused) new_focus = border;
-      }
-      bucket = bucket->next;
-    }
-  }
+  struct windows_focus_scan_ctx scan = { .wid = wid };
+  table_foreach(windows, windows_focus_scan_callback, &scan);
+  old_focus = scan.old_focus;
+  new_focus = scan.new_focus;
 
   struct settings* new_settings = new_focus
                                   ? border_get_settings(new_focus)
                                   : NULL;
   struct settings* old_settings = old_focus ? border_get_settings(old_focus) : NULL;
+  bool animated_handled = false;
   if (new_settings
       && (new_settings->animation != 0
           || (old_settings && old_settings->inactive_animation != 0))
       && old_focus
       && !mouse_down) {
     CFTimeInterval now = CACurrentMediaTime();
-    for (int i = 0; i < windows->capacity; ++i) {
-      struct bucket* bucket = windows->buckets[i];
-      while (bucket) {
-        struct border* border = bucket->value;
-        if (border && border->focused && border != new_focus) {
-          windows_cancel_border_animation(border);
-          border->focused = false;
-          border->needs_redraw = true;
-          if (new_settings->fade_duration > 0.0f) {
-            border->anim_start = now;
-            windows_fade_start(windows, border);
-          }
-          if (old_settings->inactive_animation) {
-            border->animating = true;
-            border->anim_mode = old_settings->inactive_animation;
-            border->anim_start = now;
-            border->anim_duration = old_settings->animation_duration;
-            border->anim_alpha = 1.0f;
-          } else {
-            border_update(border, false);
-          }
-        }
-        bucket = bucket->next;
-      }
-    }
+    struct windows_focus_animated_ctx animated_scan = {
+      .windows = windows,
+      .new_focus = new_focus,
+      .new_settings = new_settings,
+      .old_settings = old_settings,
+      .now = now,
+    };
+    table_foreach(windows, windows_focus_animated_callback, &animated_scan);
 
     windows_cancel_border_animation(new_focus);
     new_focus->focused = true;
@@ -870,54 +1052,27 @@ static bool windows_window_focus_with_mouse_state(struct table* windows,
     new_focus->needs_redraw = true;
     if (!new_focus->animating) border_update(new_focus, false);
     animation_start_ticker();
-    return true;
+    animated_handled = true;
   }
 
-  bool found_window = false;
-  bool shimmer_enabled = false;
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value) {
-        struct border* border = bucket->value;
-        if (border->focused && border->target_wid != wid) {
-          windows_cancel_border_animation(border);
-          border->focused = false;
-          border->needs_redraw = true;
-          border_invalidate_props(border);
-          struct settings* s = border_get_settings(border);
-          if (s->fade_duration > 0.0f) {
-            CFTimeInterval now = CACurrentMediaTime();
-            border->anim_start = now;
-            windows_fade_start(windows, border);
-          }
-          border_update(border, false);
-        }
+  bool found_window = animated_handled;
+  if (!animated_handled) {
+  struct windows_focus_plain_ctx plain_scan = {
+    .windows = windows,
+    .wid = wid,
+  };
+  table_foreach(windows, windows_focus_plain_callback, &plain_scan);
+  found_window = plain_scan.found_window;
+  if (plain_scan.shimmer_enabled) animation_start_ticker();
+  }
 
-        if (!border->focused && border->target_wid == wid) {
-          windows_cancel_border_animation(border);
-          border->focused = true;
-          border->needs_redraw = true;
-          border_invalidate_props(border);
-          struct settings* s = border_get_settings(border);
-          if (s->fade_duration > 0.0f) {
-            CFTimeInterval now = CACurrentMediaTime();
-            border->anim_start = now;
-            windows_fade_start(windows, border);
-          }
-          // Focus gain can drop the host to NONE: destroy the inactive
-          // companion synchronously so no dim lingers through debounce.
-          border_update(border, false);
-        }
-
-        if (border->target_wid == wid) found_window = true;
-        if (settings_continuous_animation_enabled(border_get_settings(border))) shimmer_enabled = true;
-      }
-      bucket = bucket->next;
+  // Shared tail: animated focus used to return early here, skipping both.
+  if (animated_handled) {
+    if (old_focus && old_focus != new_focus) {
+      border_invalidate_props(old_focus);
     }
+    if (new_focus) border_invalidate_props(new_focus);
   }
-
-  if (shimmer_enabled) animation_start_ticker();
 
   if (found_window && new_focus) {
     windows_adaptive_schedule_border(new_focus, ADAPTIVE_FOCUS_DEBOUNCE_MS);
@@ -969,22 +1124,50 @@ bool windows_window_destroy(struct table* windows, uint32_t wid, uint32_t sid) {
   return false;
 }
 
-void windows_update_notifications(struct table* windows) {
-  size_t window_count = 0;
+struct windows_notification_count_ctx {
+  size_t count;
+  bool overflow;
+};
 
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket *bucket = windows->buckets[i];
-    while (bucket) {
-      if (bucket->value && window_count < INT_MAX) {
-        ++window_count;
-      } else if (bucket->value) {
-        fprintf(stderr,
-                "[!] Borders: Too many windows to register notifications\n");
-        return;
-      }
-      bucket = bucket->next;
-    }
+static bool windows_notification_count_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_notification_count_ctx* scan = ctx;
+  if (!value) return true;
+  if (scan->count < INT_MAX) {
+    ++scan->count;
+    return true;
   }
+  scan->overflow = true;
+  return false;
+}
+
+struct windows_notification_fill_ctx {
+  uint32_t* window_list;
+  size_t window_count;
+  size_t notification_count;
+  bool changed;
+};
+
+static bool windows_notification_fill_callback(void* key, void* value, void* ctx) {
+  struct windows_notification_fill_ctx* scan = ctx;
+  if (!value) return true;
+  if (scan->notification_count == scan->window_count) {
+    scan->changed = true;
+    return false;
+  }
+  scan->window_list[scan->notification_count++] = *(uint32_t*)key;
+  return true;
+}
+
+void windows_update_notifications(struct table* windows) {
+  struct windows_notification_count_ctx count_scan = {0};
+  table_foreach(windows, windows_notification_count_callback, &count_scan);
+  if (count_scan.overflow) {
+    fprintf(stderr,
+            "[!] Borders: Too many windows to register notifications\n");
+    return;
+  }
+  size_t window_count = count_scan.count;
 
   uint32_t* window_list = NULL;
   size_t notification_count = 0;
@@ -996,22 +1179,19 @@ void windows_update_notifications(struct table* windows) {
       return;
     }
 
-    for (int i = 0; i < windows->capacity; ++i) {
-      struct bucket *bucket = windows->buckets[i];
-      while (bucket) {
-        if (bucket->value) {
-          if (notification_count == window_count) {
-            free(window_list);
-            fprintf(stderr,
-                    "[!] Borders: Window list changed while registering"
-                    " notifications\n");
-            return;
-          }
-          window_list[notification_count++] = *(uint32_t *)bucket->key;
-        }
-        bucket = bucket->next;
-      }
+    struct windows_notification_fill_ctx fill_scan = {
+      .window_list = window_list,
+      .window_count = window_count,
+    };
+    table_foreach(windows, windows_notification_fill_callback, &fill_scan);
+    if (fill_scan.changed) {
+      free(window_list);
+      fprintf(stderr,
+              "[!] Borders: Window list changed while registering"
+              " notifications\n");
+      return;
     }
+    notification_count = fill_scan.notification_count;
   }
 
   int cid = SLSMainConnectionID();
@@ -1034,18 +1214,23 @@ void windows_determine_and_focus_active_window(struct table* windows) {
       windows_window_focus(windows, front_wid);
     }
   }
-  if (g_settings.active_only) windows_remove_all_except(windows, front_wid);
+  struct border* front_border = table_find(windows, &front_wid);
+  struct settings* front_settings = front_border
+                                    ? border_get_settings(front_border)
+                                    : &g_settings;
+  if (front_settings->active_only) windows_remove_all_except(windows, front_wid);
+}
+
+static bool windows_hide_all_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border) border_hide(border);
+  return true;
 }
 
 void windows_hide_all_borders(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border) border_hide(border);
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_hide_all_callback, NULL);
 }
 
 #ifdef DEBUG
@@ -1168,6 +1353,53 @@ void windows_debug_dump_mission_control_candidates(int cid) {
 
 #endif
 
+struct windows_hide_invisible_ctx {
+  int cid;
+};
+
+static bool windows_hide_invisible_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_hide_invisible_ctx* scan = ctx;
+  struct border* border = value;
+  if (border
+      && !border->sticky
+      && !is_space_visible(scan->cid, border->sid)) {
+    border_hide(border);
+  }
+  return true;
+}
+
+struct windows_draw_scan_ctx {
+  struct table* windows;
+};
+
+static bool windows_draw_scan_callback(int cid,
+                                       CFTypeRef iterator,
+                                       void* ctx) {
+  struct windows_draw_scan_ctx* scan = ctx;
+  if (!window_suitable(iterator)) return true;
+  uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
+  struct border* border = table_find(scan->windows, &wid);
+  if (border) {
+    border_invalidate_props(border);
+    border_update(border, false);
+  } else {
+    debug("Creating Missing Window: %d\n", wid);
+    windows_window_create(scan->windows, wid, window_space_id(cid, wid));
+  }
+  return true;
+}
+
+static bool windows_draw_focused_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border && border->focused) {
+    windows_adaptive_schedule_border(border, 0);
+  }
+  return true;
+}
+
 void windows_draw_borders_on_current_spaces(struct table* windows) {
   debug("Space Change: Consistency check\n");
   if (g_mission_control_active && g_settings.hide_on_mc) return;
@@ -1181,18 +1413,8 @@ void windows_draw_borders_on_current_spaces(struct table* windows) {
     return;
   }
 
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border
-          && !border->sticky
-          && !is_space_visible(cid, border->sid)) {
-        border_hide(border);
-      }
-      bucket = bucket->next;
-    }
-  }
+  struct windows_hide_invisible_ctx hide_scan = { .cid = cid };
+  table_foreach(windows, windows_hide_invisible_callback, &hide_scan);
 
   CFArrayRef displays = SLSCopyManagedDisplays(cid);
   uint32_t space_count = CFArrayGetCount(displays);
@@ -1210,70 +1432,48 @@ void windows_draw_borders_on_current_spaces(struct table* windows) {
                                                    space_count,
                                                    kCFNumberSInt64Type);
 
-  uint64_t set_tags = 1;
-  uint64_t clear_tags = 0;
-  CFArrayRef window_list = SLSCopyWindowsWithOptionsAndTags(cid,
-                                                            0,
-                                                            space_list_ref,
-                                                            0x2,
-                                                            &set_tags,
-                                                            &clear_tags    );
-
-  if (window_list) {
-    CFTypeRef query = SLSWindowQueryWindows(cid, window_list, 0x0);
-    if (query) {
-      CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-      if (iterator) {
-        while(SLSWindowIteratorAdvance(iterator)) {
-          if (window_suitable(iterator)) {
-            uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
-            struct border* border = table_find(windows, &wid);
-            if (border) {
-              border_invalidate_props(border);
-              border_update(border, false);
-            }
-            else {
-              debug("Creating Missing Window: %d\n", wid);
-              windows_window_create(windows, wid, window_space_id(cid, wid));
-            }
-          }
-        }
-        CFRelease(iterator);
-      }
-      CFRelease(query);
-    }
-    CFRelease(window_list);
-  }
+  struct windows_draw_scan_ctx scan = { .windows = windows };
+  sls_foreach_window(cid,
+                     0,
+                     space_list_ref,
+                     windows_draw_scan_callback,
+                     &scan);
   CFRelease(space_list_ref);
 
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border && border->focused) {
-        windows_adaptive_schedule_border(border, 0);
-      }
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_draw_focused_callback, NULL);
   windows_apply_single_window_rule(windows);
 }
 
-void windows_cleanup_orphaned_borders(struct table* windows) {
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct bucket* next = bucket->next;
-      struct border* border = bucket->value;
-      if (border && !window_is_valid(border->target_wid)) {
-        debug("Cleaning up orphaned border for window: %d\n",
-              border->target_wid);
-        table_remove(windows, &border->target_wid);
-        border_destroy(border);
-      }
-      bucket = next;
-    }
+static bool windows_cleanup_keep_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border && !window_is_valid(border->target_wid)) {
+    debug("Cleaning up orphaned border for window: %d\n",
+          border->target_wid);
+    border_destroy(border);
+    return false;
   }
+  return true;
+}
+
+void windows_cleanup_orphaned_borders(struct table* windows) {
+  table_retain_if(windows, windows_cleanup_keep_callback, NULL);
+}
+
+struct windows_space_count_ctx {
+  int count;
+};
+
+static bool windows_space_count_callback(int cid,
+                                         CFTypeRef iterator,
+                                         void* ctx) {
+  struct windows_space_count_ctx* scan = ctx;
+  if (!window_suitable(iterator)) return true;
+  uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
+  if (window_tags(cid, wid) & WINDOW_TAG_STICKY) return true;
+  ++scan->count;
+  return true;
 }
 
 // Active-only keeps a border for the focused window alone, so the border table
@@ -1284,32 +1484,14 @@ static int windows_space_window_count(int cid, uint64_t sid) {
                                                1,
                                                kCFNumberSInt64Type);
   if (!space_list) return 0;
-  uint64_t set_tags = 1;
-  uint64_t clear_tags = 0;
-  CFArrayRef windows_ref = SLSCopyWindowsWithOptionsAndTags(cid,
-                                                            0,
-                                                            space_list,
-                                                            0x2,
-                                                            &set_tags,
-                                                            &clear_tags);
+  struct windows_space_count_ctx scan = {0};
+  sls_foreach_window(cid,
+                     0,
+                     space_list,
+                     windows_space_count_callback,
+                     &scan);
   CFRelease(space_list);
-  if (!windows_ref) return 0;
-  CFTypeRef query = SLSWindowQueryWindows(cid, windows_ref, 0x0);
-  CFRelease(windows_ref);
-  if (!query) return 0;
-  CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-  CFRelease(query);
-  if (!iterator) return 0;
-
-  int count = 0;
-  while (SLSWindowIteratorAdvance(iterator)) {
-    if (!window_suitable(iterator)) continue;
-    uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
-    if (window_tags(cid, wid) & WINDOW_TAG_STICKY) continue;
-    ++count;
-  }
-  CFRelease(iterator);
-  return count;
+  return scan.count;
 }
 
 // Count straight from SkyLight so a border can be hidden before it exists in
@@ -1318,28 +1500,45 @@ bool windows_space_has_single_window_for_sid(uint64_t sid) {
   return windows_space_window_count(SLSMainConnectionID(), sid) <= 1;
 }
 
-static bool windows_space_has_single_window(struct table* windows,
-                                             struct border* target) {
-  if (g_settings.active_only) {
-    return windows_space_window_count(SLSMainConnectionID(), target->sid) <= 1;
+// Borders are only helpful when a Space has more than one window to compare.
+struct windows_any_hide_ctx {
+  bool any;
+};
+
+static bool windows_any_hide_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  struct windows_any_hide_ctx* scan = ctx;
+  struct border* border = value;
+  if (border && border_get_settings(border)->hide_single_window) {
+    scan->any = true;
+    return false;
   }
-  int count = 0;
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border && !border->sticky && border->sid == target->sid) {
-        if (++count > 1) return false;
-      }
-      bucket = bucket->next;
-    }
-  }
-  return count <= 1;
+  return true;
 }
 
-// Borders are only helpful when a Space has more than one window to compare.
+static bool windows_single_rule_callback(void* key, void* value, void* ctx) {
+  (void)key;
+  (void)ctx;
+  struct border* border = value;
+  if (border && !border->sticky) {
+    bool hide = border_single_window_hidden(border_get_settings(border),
+                                            border->sid);
+    if (hide != border->hidden_single_window) {
+      border->hidden_single_window = hide;
+      if (hide) border_hide(border);
+      else border_update(border, false);
+    }
+  }
+  return true;
+}
+
 void windows_apply_single_window_rule(struct table* windows) {
-  if (!windows || !g_settings.hide_single_window) return;
+  if (!windows) return;
+  if (!g_settings.hide_single_window) {
+    struct windows_any_hide_ctx scan_any = {0};
+    table_foreach(windows, windows_any_hide_callback, &scan_any);
+    if (!scan_any.any) return;
+  }
 
   // A closing window stays in the Space window list for a moment, so the
   // immediate count can still include it. Recheck once after the close.
@@ -1353,21 +1552,21 @@ void windows_apply_single_window_rule(struct table* windows) {
     });
   }
 
-  for (int i = 0; i < windows->capacity; ++i) {
-    struct bucket* bucket = windows->buckets[i];
-    while (bucket) {
-      struct border* border = bucket->value;
-      if (border && !border->sticky) {
-        bool hide = windows_space_has_single_window(windows, border);
-        if (hide != border->hidden_single_window) {
-          border->hidden_single_window = hide;
-          if (hide) border_hide(border);
-          else border_update(border, false);
-        }
-      }
-      bucket = bucket->next;
-    }
-  }
+  table_foreach(windows, windows_single_rule_callback, NULL);
+}
+
+struct windows_add_existing_ctx {
+  struct table* windows;
+};
+
+static bool windows_add_existing_callback(int cid,
+                                          CFTypeRef iterator,
+                                          void* ctx) {
+  struct windows_add_existing_ctx* scan = ctx;
+  if (!window_suitable(iterator)) return true;
+  uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
+  windows_window_create(scan->windows, wid, window_space_id(cid, wid));
+  return true;
 }
 
 void windows_add_existing_windows(struct table* windows) {
@@ -1406,44 +1605,27 @@ void windows_add_existing_windows(struct table* windows) {
     CFRelease(display_spaces_ref);
   }
 
-  uint64_t set_tags = 1;
-  uint64_t clear_tags = 0;
-
   CFArrayRef space_list_ref = cfarray_of_cfnumbers(space_list,
                                                    sizeof(uint64_t),
                                                    space_count,
                                                    kCFNumberSInt64Type);
 
-  CFArrayRef window_list_ref = SLSCopyWindowsWithOptionsAndTags(cid,
-                                                                0,
-                                                                space_list_ref,
-                                                                0x2,
-                                                                &set_tags,
-                                                                &clear_tags  );
-  if (window_list_ref) {
-    int count = CFArrayGetCount(window_list_ref);
-    if (count > 0) {
-      CFTypeRef query = SLSWindowQueryWindows(cid, window_list_ref, 0x0);
-      CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-
-      while (SLSWindowIteratorAdvance(iterator)) {
-        if (window_suitable(iterator)) {
-          uint32_t wid = SLSWindowIteratorGetWindowID(iterator);
-          windows_window_create(windows, wid, window_space_id(cid, wid));
-        }
-      }
-
-      windows_update_notifications(windows);
-      CFRelease(query);
-      CFRelease(iterator);
-    }
-    CFRelease(window_list_ref);
-  }
+  struct windows_add_existing_ctx scan = { .windows = windows };
+  int listed = sls_foreach_window(cid,
+                                  0,
+                                  space_list_ref,
+                                  windows_add_existing_callback,
+                                  &scan);
+  if (listed > 0) windows_update_notifications(windows);
   CFRelease(space_list_ref);
   free(space_list);
   windows_apply_single_window_rule(windows);
 }
 
+// Backdrop identification: WindowManager's Mission Control backdrop
+// covers a display exactly, so require an exact bounds match. This is
+// intentionally stricter than the loose audition poll in
+// mission_control.h (mission_control_display_covered).
 bool mission_control_covers_display(CGRect bounds) {
   uint32_t display_count = 0;
   if (CGGetActiveDisplayList(0, NULL, &display_count) != kCGErrorSuccess
