@@ -129,6 +129,50 @@ static void test_single_and_double_color_styles(void) {
                 sizeof(struct border_appearance)) == 0);
 }
 
+static void test_comma_color_lists(void) {
+  struct settings settings = {};
+
+  assert(parse_one(&settings, "active_color=0xffff0000,0xff0000ff")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  assert(settings.active_window.layer_count == 1);
+  struct color_style* style = &settings.active_window.layers[0];
+  assert(style->stype == COLOR_STYLE_MULTI);
+  assert(!style->glow);
+  assert(style->multi.top == 0xffff0000);
+  assert(style->multi.bottom == 0xff0000ff);
+  assert(style->multi.left == 0);
+  assert(style->multi.right == 0);
+
+  assert(parse_one(&settings,
+                   "active_color=0xff111111,0xff222222,0xff333333,0xff444444")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  style = &settings.active_window.layers[0];
+  assert(style->stype == COLOR_STYLE_MULTI);
+  assert(style->multi.top == 0xff111111);
+  assert(style->multi.right == 0xff222222);
+  assert(style->multi.bottom == 0xff333333);
+  assert(style->multi.left == 0xff444444);
+
+  assert(parse_one(&settings, "active_color=glow(0xffff0000, 0xff0000ff)")
+         == BORDER_UPDATE_MASK_ACTIVE);
+  style = &settings.active_window.layers[0];
+  assert(style->stype == COLOR_STYLE_MULTI);
+  assert(style->glow);
+  assert(style->multi.top == 0xffff0000);
+  assert(style->multi.bottom == 0xff0000ff);
+
+  struct border_appearance previous = settings.active_window;
+  assert(parse_one(&settings, "active_color=0xff111111,0xff222222,0xff333333")
+         == 0);
+  assert(parse_one(&settings, "active_color=0xff111111,0xff222222,0xff333333,0xff444444,0xff555555")
+         == 0);
+  assert(parse_one(&settings, "active_color=0xff111111,0xff222222x")
+         == 0);
+  assert(memcmp(&settings.active_window,
+                &previous,
+                sizeof(struct border_appearance)) == 0);
+}
+
 static void test_positions_state_and_toggles(void) {
   struct settings settings = {};
 
@@ -373,6 +417,7 @@ static void test_multi_stop_gradients(void) {
 
 int main(void) {
   test_single_and_double_color_styles();
+  test_comma_color_lists();
   test_multi_stop_gradients();
   test_positions_state_and_toggles();
   test_shimmer_settings();

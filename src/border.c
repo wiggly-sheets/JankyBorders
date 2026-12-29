@@ -330,7 +330,7 @@ static CGRect border_window_display_frame(CGRect window_frame) {
 static float border_window_expand(const struct settings* settings) {
   return settings->border_position == BORDER_POSITION_INSIDE
          ? 0.0f
-         : border_max_extent(settings) + BORDER_PADDING;
+         : border_max_extent(settings) + settings->border_gap + BORDER_PADDING;
 }
 
 // Offset of the painted path inside the border frame for the cached
@@ -340,7 +340,7 @@ static float border_window_expand(const struct settings* settings) {
 static float border_art_offset(const struct settings* settings) {
   return settings->border_position == BORDER_POSITION_INSIDE
          ? settings->border_width / 2.0f
-         : settings->border_width + BORDER_PADDING;
+         : settings->border_width + settings->border_gap + BORDER_PADDING;
 }
 
 struct border_geometry {
@@ -373,6 +373,7 @@ static bool border_truly_square_applies(const struct settings* settings) {
       && settings->border_position != BORDER_POSITION_INSIDE
       && settings->border_position != BORDER_POSITION_AUTO
       && border_effective_order(settings) == BORDER_ORDER_ABOVE
+      && settings->border_gap == 0.0f
       && border_max_extent(settings) >= BORDER_TSMW;
 }
 
@@ -439,14 +440,15 @@ static void border_draw_gradient_glow(CGContextRef context,
                                       float corner_radius,
                                       float blur_radius,
                                       float width,
-                                      bool square) {
+                                      bool square,
+                                      float glow_alpha) {
   float reach = blur_radius * 3.0f + width + 1.0f;
   CGRect layer_rect = CGRectInset(path_rect, -reach, -reach);
 
   CGContextSaveGState(context);
   CGContextBeginTransparencyLayerWithRect(context, layer_rect, NULL);
 
-  CGColorRef white = CGColorCreateGenericRGB(1.0f, 1.0f, 1.0f, 1.0f);
+  CGColorRef white = CGColorCreateGenericRGB(1.0f, 1.0f, 1.0f, glow_alpha);
   CGContextSetShadowWithColor(context, CGSizeZero, blur_radius, white);
   CGColorRelease(white);
   CGContextSetRGBFillColor(context, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -507,7 +509,8 @@ static void border_draw_double_layer(struct border* border,
                                      float center_offset,
                                      float width,
                                      float corner_radius,
-                                     bool square) {
+                                     bool square,
+                                     float glow) {
   CGContextRef context = border->context;
   CGRect layer_rect = CGRectInset(path_rect, -center_offset, -center_offset);
   float layer_corner_radius = fmaxf(border_layer_corner_radius(corner_radius,
@@ -517,11 +520,11 @@ static void border_draw_double_layer(struct border* border,
   CGContextSetLineWidth(context, width);
 
   if (style->stype == COLOR_STYLE_SOLID) {
-    drawing_set_stroke_and_fill(context, style->color, style->glow);
-    if (style->glow && border->animating && (border->anim_mode & ANIM_RAMP)) {
+    drawing_set_stroke_and_fill(context, style->color, glow);
+    if (glow > 0.f && border->animating && (border->anim_mode & ANIM_RAMP)) {
       float a, r, g, b;
       colors_from_hex(style->color, &a, &r, &g, &b);
-      CGColorRef glow_color = CGColorCreateGenericRGB(r, g, b, 1.0f);
+      CGColorRef glow_color = CGColorCreateGenericRGB(r, g, b, glow);
       CGContextSetShadowWithColor(context,
                                   CGSizeZero,
                                   border_animation_glow_blur(border, 10.0f),
@@ -551,7 +554,7 @@ static void border_draw_double_layer(struct border* border,
       return;
     }
 
-    if (style->glow) {
+    if (glow > 0.f) {
       float blur_radius = border_animation_glow_blur(border, 10.0f);
       border_draw_gradient_glow(context,
                                 gradient,
@@ -561,7 +564,8 @@ static void border_draw_double_layer(struct border* border,
                                 layer_corner_radius,
                                 blur_radius,
                                 width,
-                                square);
+                                square,
+                                glow);
     }
 
     if (square) drawing_add_rect_with_inset(context, layer_rect, 0.0f);
@@ -586,46 +590,57 @@ static void border_draw_multi_color(struct border* border,
                                     float corner_radius,
                                     bool square,
                                     bool inside,
+                                    bool has_gap,
+                                    float gap_offset,
                                     const struct color_style* style) {
   CGContextRef context = border->context;
+  CGRect stroke_rect = path_rect;
+  float stroke_radius = corner_radius;
+  if (has_gap) {
+    stroke_rect = CGRectInset(path_rect, -gap_offset, -gap_offset);
+    stroke_radius += gap_offset;
+  }
   CGFloat band = fmaxf(-inset * 4.0f, 1.0f);
   struct {
     CGRect rect;
     uint32_t color;
   } edges[] = {
-    { CGRectMake(CGRectGetMinX(path_rect) - band,
-                 CGRectGetMinY(path_rect) - band,
-                 CGRectGetWidth(path_rect) + band * 2.0f,
+    { CGRectMake(CGRectGetMinX(stroke_rect) - band,
+                 CGRectGetMinY(stroke_rect) - band,
+                 CGRectGetWidth(stroke_rect) + band * 2.0f,
                  band * 2.0f), style->multi.top },
-    { CGRectMake(CGRectGetMinX(path_rect) - band,
-                 CGRectGetMaxY(path_rect) - band,
-                 CGRectGetWidth(path_rect) + band * 2.0f,
+    { CGRectMake(CGRectGetMinX(stroke_rect) - band,
+                 CGRectGetMaxY(stroke_rect) - band,
+                 CGRectGetWidth(stroke_rect) + band * 2.0f,
                  band * 2.0f), style->multi.bottom },
-    { CGRectMake(CGRectGetMinX(path_rect) - band,
-                 CGRectGetMinY(path_rect) - band,
+    { CGRectMake(CGRectGetMinX(stroke_rect) - band,
+                 CGRectGetMinY(stroke_rect) - band,
                  band * 2.0f,
-                 CGRectGetHeight(path_rect) + band * 2.0f), style->multi.left },
-    { CGRectMake(CGRectGetMaxX(path_rect) - band,
-                 CGRectGetMinY(path_rect) - band,
+                 CGRectGetHeight(stroke_rect) + band * 2.0f), style->multi.left },
+    { CGRectMake(CGRectGetMaxX(stroke_rect) - band,
+                 CGRectGetMinY(stroke_rect) - band,
                  band * 2.0f,
-                 CGRectGetHeight(path_rect) + band * 2.0f), style->multi.right },
+                 CGRectGetHeight(stroke_rect) + band * 2.0f), style->multi.right },
   };
 
   for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); ++i) {
     CGContextSaveGState(context);
     CGContextClipToRect(context, edges[i].rect);
-    drawing_set_stroke_and_fill(context, edges[i].color, false);
+    drawing_set_stroke_and_fill(context, edges[i].color, style->glow ? 1.0f : 0.0f);
     if (square) {
       if (inside) {
         drawing_add_rect_with_inset(context, path_rect, 0.0f);
         CGContextStrokePath(context);
       } else {
-        drawing_draw_square_with_inset(context, path_rect, inset);
+        drawing_draw_square_with_inset(context,
+                                       path_rect,
+                                       inset,
+                                       !has_gap);
       }
     } else {
       drawing_draw_rounded_rect_with_inset(context,
-                                           path_rect,
-                                           corner_radius,
+                                           stroke_rect,
+                                           stroke_radius,
                                            false);
     }
     CGContextRestoreGState(context);
@@ -686,43 +701,119 @@ void border_adaptive_fallback_colors(
   colors[ADAPTIVE_COLOR_SIDE_LEFT] = gradient_color_at(&style->gradient, left);
 }
 
+static bool color_style_fadeable(const struct color_style* style) {
+  return style->stype == COLOR_STYLE_SOLID
+         || style->stype == COLOR_STYLE_GRADIENT;
+}
+
+static struct gradient color_style_as_gradient(const struct color_style* style) {
+  if (style->stype == COLOR_STYLE_GRADIENT) return style->gradient;
+  return (struct gradient){ .direction = TL_TO_BR,
+                            .color1 = style->color,
+                            .color2 = style->color };
+}
+
+static void fade_gradient_colors(const struct color_style* from,
+                                 const struct color_style* to,
+                                 float t,
+                                 struct color_style* out) {
+  const struct color_style* gradient_style =
+      to->stype == COLOR_STYLE_GRADIENT ? to : from;
+  struct gradient from_gradient = color_style_as_gradient(from);
+  struct gradient to_gradient = color_style_as_gradient(to);
+  out->stype = COLOR_STYLE_GRADIENT;
+  out->gradient = gradient_style->gradient;
+
+  bool modern_from = from->stype == COLOR_STYLE_GRADIENT
+                     && from->gradient.stop_count >= 2;
+  bool modern_to = to->stype == COLOR_STYLE_GRADIENT
+                   && to->gradient.stop_count >= 2;
+  if (modern_from && modern_to) {
+    if (from->gradient.stop_count == to->gradient.stop_count) {
+      int count = to->gradient.stop_count;
+      for (int i = 0; i < count; ++i) {
+        out->gradient.stops[i].color =
+          colors_lerp(from->gradient.stops[i].color,
+                      to->gradient.stops[i].color,
+                      t);
+      }
+      out->gradient.color1 = colors_lerp(from->gradient.color1,
+                                         to->gradient.color1,
+                                         t);
+      out->gradient.color2 = colors_lerp(from->gradient.color2,
+                                         to->gradient.color2,
+                                         t);
+      return;
+    }
+    out->gradient.stop_count = 0;
+  } else if (modern_from) {
+    for (int i = 0; i < from->gradient.stop_count; ++i) {
+      out->gradient.stops[i].color =
+        colors_lerp(from->gradient.stops[i].color, to->color, t);
+    }
+  } else if (modern_to) {
+    for (int i = 0; i < to->gradient.stop_count; ++i) {
+      out->gradient.stops[i].color =
+        colors_lerp(from->color, to->gradient.stops[i].color, t);
+    }
+  } else {
+    out->gradient = gradient_style->gradient;
+    out->gradient.stop_count = 0;
+  }
+
+  out->gradient.color1 = colors_lerp(from_gradient.color1,
+                                     to_gradient.color1,
+                                     t);
+  out->gradient.color2 = colors_lerp(from_gradient.color2,
+                                     to_gradient.color2,
+                                     t);
+}
+
 static void border_fade_style(struct border* border,
                               struct settings* settings,
                               uint32_t layer_index,
-                              struct color_style* layer) {
-  if (settings->fade_duration <= 0.0f) return;
-  struct color_style inactive_layer = settings->inactive_window.layers[layer_index];
-  struct color_style active_layer = settings->active_window.layers[layer_index];
-  float t = border->focus_level;
-  if (layer->stype == COLOR_STYLE_SOLID
-      && inactive_layer.stype == COLOR_STYLE_SOLID
-      && active_layer.stype == COLOR_STYLE_SOLID) {
-    layer->color = colors_lerp(inactive_layer.color, active_layer.color, t);
-    layer->glow = inactive_layer.glow || active_layer.glow;
-  } else if (layer->stype == COLOR_STYLE_GRADIENT
-             && inactive_layer.stype == COLOR_STYLE_GRADIENT
-             && active_layer.stype == COLOR_STYLE_GRADIENT) {
-    if (active_layer.gradient.stop_count >= 2
-        && active_layer.gradient.stop_count
-           == inactive_layer.gradient.stop_count) {
-      int count = active_layer.gradient.stop_count;
-      for (int i = 0; i < count; ++i) {
-        layer->gradient.stops[i].color =
-          colors_lerp(inactive_layer.gradient.stops[i].color,
-                      active_layer.gradient.stops[i].color,
-                      t);
-      }
-      layer->gradient.angle = active_layer.gradient.angle;
-    } else {
-      layer->gradient.color1 = colors_lerp(inactive_layer.gradient.color1,
-                                           active_layer.gradient.color1,
-                                           t);
-      layer->gradient.color2 = colors_lerp(inactive_layer.gradient.color2,
-                                           active_layer.gradient.color2,
-                                           t);
-    }
-    layer->glow = inactive_layer.glow || active_layer.glow;
+                              struct color_style* layer,
+                              float* glow) {
+  if (settings->fade_duration <= 0.0f) {
+    *glow = layer->glow ? 1.0f : 0.0f;
+    return;
   }
+  const struct color_style* inactive_layer =
+      &settings->inactive_window.layers[layer_index];
+  const struct color_style* active_layer =
+      &settings->active_window.layers[layer_index];
+  float t = fmaxf(0.0f, fminf(border->focus_level, 1.0f));
+  if (!color_style_fadeable(inactive_layer)
+      || !color_style_fadeable(active_layer)) {
+    *glow = layer->glow ? 1.0f : 0.0f;
+    return;
+  }
+  if (t <= 0.0f) {
+    *layer = *inactive_layer;
+    *glow = inactive_layer->glow ? 1.0f : 0.0f;
+    return;
+  }
+  if (t >= 1.0f) {
+    *layer = *active_layer;
+    *glow = active_layer->glow ? 1.0f : 0.0f;
+    return;
+  }
+
+  float glow_amount = (inactive_layer->glow ? 1.0f - t : 0.0f)
+                      + (active_layer->glow ? t : 0.0f);
+  if (glow_amount > 1.0f) glow_amount = 1.0f;
+  *glow = glow_amount;
+
+  struct color_style mixed = *active_layer;
+  mixed.glow = glow_amount > 0.0f;
+  if (inactive_layer->stype == COLOR_STYLE_SOLID
+      && active_layer->stype == COLOR_STYLE_SOLID) {
+    mixed.stype = COLOR_STYLE_SOLID;
+    mixed.color = colors_lerp(inactive_layer->color, active_layer->color, t);
+  } else {
+    fade_gradient_colors(inactive_layer, active_layer, t, &mixed);
+  }
+  *layer = mixed;
 }
 
 static void border_apply_gradient_animation(struct color_style* style) {
@@ -777,10 +868,14 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
     };
   }
 
-  if (settings->fade_duration > 0.0f && appearance.layer_count > 0) {
-    for (uint32_t i = 0; i < appearance.layer_count; ++i) {
-      border_fade_style(border, settings, i, &appearance.layers[i]);
-    }
+  float layer_glow[2] = { 0.0f, 0.0f };
+  for (uint32_t i = 0; i < appearance.layer_count && i < 2; ++i) {
+    layer_glow[i] = appearance.layers[i].glow ? 1.0f : 0.0f;
+    border_fade_style(border,
+                      settings,
+                      i,
+                      &appearance.layers[i],
+                      &layer_glow[i]);
   }
 
   bool is_double = appearance.layer_count == 2;
@@ -822,8 +917,10 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
     color_style.multi.right = sides[ADAPTIVE_COLOR_SIDE_RIGHT];
     color_style.multi.bottom = sides[ADAPTIVE_COLOR_SIDE_BOTTOM];
     color_style.multi.left = sides[ADAPTIVE_COLOR_SIDE_LEFT];
+    layer_glow[0] = 0.0f;
   }
   border_apply_gradient_animation(&color_style);
+  float color_glow = layer_glow[0];
   float base_extent = border_appearance_extent(settings, border->focused);
   float effective_extent = border->animating
                            && (border->anim_mode & ANIM_PULSE)
@@ -837,11 +934,11 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   CGGradientRef gradient = NULL;
   CGPoint gradient_dir[2];
   if (!is_double && color_style.stype == COLOR_STYLE_SOLID) {
-    drawing_set_stroke_and_fill(border->context, color_style.color, color_style.glow);
-    if (color_style.glow && border->animating && (border->anim_mode & ANIM_RAMP)) {
+    drawing_set_stroke_and_fill(border->context, color_style.color, color_glow);
+    if (color_glow > 0.f && border->animating && (border->anim_mode & ANIM_RAMP)) {
       float a, r, g, b;
       colors_from_hex(color_style.color, &a, &r, &g, &b);
-      CGColorRef glow_color = CGColorCreateGenericRGB(r, g, b, 1.0f);
+      CGColorRef glow_color = CGColorCreateGenericRGB(r, g, b, color_glow);
       CGContextSetShadowWithColor(border->context,
                                   CGSizeZero,
                                   border_animation_glow_blur(border, 10.0f),
@@ -858,10 +955,11 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
     if (!gradient) {
       color_style.stype = COLOR_STYLE_SOLID;
       color_style.glow = false;
+      color_glow = 0.0f;
       color_style.color = fallback_color;
       drawing_set_stroke_and_fill(border->context,
                                   fallback_color,
-                                  false);
+                                  0.0f);
     }
   }
 
@@ -915,12 +1013,20 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
   }
 
   bool square = settings->border_style == BORDER_STYLE_SQUARE;
-  float inset = -effective_border_width / 2.f;
+  bool has_gap = settings->border_gap > 0.0f && !inside && !is_double;
+  float gap_offset = settings->border_gap + effective_border_width / 2.f;
+  float inset = has_gap ? -gap_offset : -effective_border_width / 2.f;
   float corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM
                         ? 9.0
                         : border->radius;
   if (auto_position && border->auto_inset_edges) {
     corner_radius = fmaxf(corner_radius - effective_border_width / 2.0f, 0.0f);
+  }
+  CGRect stroke_rect = path_rect;
+  float stroke_radius = corner_radius;
+  if (has_gap) {
+    stroke_rect = CGRectInset(path_rect, -gap_offset, -gap_offset);
+    stroke_radius = corner_radius + gap_offset;
   }
 
   if (inside && !is_double) {
@@ -934,7 +1040,8 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
 
   if (settings->border_style == BORDER_STYLE_ROUND_UNIFORM
       && !inside
-      && !is_double) {
+      && !is_double
+      && !has_gap) {
     drawing_draw_rounded_rect_with_inset(border->context,
                                          path_rect,
                                          corner_radius,
@@ -957,6 +1064,10 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                                 settings->double_border_gap,
                                 &outer_center,
                                 &inner_center);
+    if (!inside) {
+      outer_center += settings->border_gap;
+      inner_center += settings->border_gap;
+    }
     border_draw_double_layer(border,
                              &appearance.layers[0],
                              frame,
@@ -964,7 +1075,8 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                              outer_center,
                              outer_width,
                              corner_radius,
-                             square);
+                             square,
+                             layer_glow[0]);
     border_draw_double_layer(border,
                              &appearance.layers[1],
                              frame,
@@ -972,7 +1084,8 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                              inner_center,
                              inner_width,
                              corner_radius,
-                             square);
+                             square,
+                             layer_glow[1]);
   } else if (color_style.stype == COLOR_STYLE_SOLID) {
     if (square) {
       if (inside) {
@@ -981,27 +1094,29 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
       } else {
         drawing_draw_square_with_inset(border->context,
                                        path_rect,
-                                       inset    );
+                                       inset,
+                                       !has_gap );
       }
     } else {
       drawing_draw_rounded_rect_with_inset(border->context,
-                                           path_rect,
-                                           corner_radius,
+                                           stroke_rect,
+                                           stroke_radius,
                                            false           );
     }
   } else if (color_style.stype == COLOR_STYLE_GRADIENT) {
-    if (color_style.glow) {
+    if (color_glow > 0.f && gradient) {
       float blur_radius = square_thick_above ? BORDER_TSMN : 10.0f;
       blur_radius = border_animation_glow_blur(border, blur_radius);
       border_draw_gradient_glow(border->context,
                                 gradient,
                                 gradient_dir,
-                                path_rect,
+                                square ? path_rect : stroke_rect,
                                 inside && square ? 0.0f : inset,
-                                corner_radius,
+                                square ? corner_radius : stroke_radius,
                                 blur_radius,
                                 effective_border_width,
-                                square               );
+                                square,
+                                color_glow          );
     }
 
     CGContextSaveGState(border->context);
@@ -1020,14 +1135,15 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                                                 gradient,
                                                 gradient_dir,
                                                 path_rect,
-                                                inset       );
+                                                inset,
+                                                !has_gap    );
       }
     } else {
       drawing_draw_rounded_gradient_with_inset(border->context,
                                                gradient,
                                                gradient_dir,
-                                               path_rect,
-                                               corner_radius  );
+                                               stroke_rect,
+                                               stroke_radius  );
     }
     CGContextRestoreGState(border->context);
   } else if (color_style.stype == COLOR_STYLE_MULTI) {
@@ -1037,6 +1153,8 @@ static void border_draw_slow(struct border* border, CGRect frame, struct setting
                             corner_radius,
                             square,
                             inside,
+                            has_gap,
+                            gap_offset,
                             &color_style);
   }
   if (gradient) CGGradientRelease(gradient);
@@ -1071,6 +1189,7 @@ static bool border_nine_slice_style(struct border* border, struct settings* sett
       == BORDER_BACKGROUND_BORDER) return false;
   if (settings->border_style != BORDER_STYLE_ROUND
       && settings->border_style != BORDER_STYLE_ROUND_UNIFORM) return false;
+  if (settings->border_gap > 0.0f) return false;
   if (settings_continuous_animation_enabled(settings)) return false;
   if (settings->animation != 0 || settings->inactive_animation != 0) return false;
   if (settings_state_color_override(settings, border->window_state))
@@ -1157,14 +1276,16 @@ static struct layer_style border_layer_style(struct border* border, struct setti
                            ? border_background_color(settings, border->focused)
                            : 0;
   style.border_width = settings->border_width;
+  style.border_gap = settings->border_gap;
   style.outer_offset = border_art_offset(settings);
   style.inner_radius = border->inner_radius;
   style.border_style = settings->border_style;
+  style.inside = settings->border_position == BORDER_POSITION_INSIDE;
   style.corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM
                         ? 9.f
                         : border->radius;
   style.truly_square = border_truly_square_applies(settings);
-  border_fade_style(border, settings, 0, &style.color);
+  border_fade_style(border, settings, 0, &style.color, &style.glow);
   return style;
 }
 
@@ -1484,8 +1605,12 @@ void border_update_internal(struct border* border, struct settings* settings) {
                                      0,
                                      transform   );
   }
+  bool pin_above = settings->border_order == BORDER_ORDER_ABOVE
+                   && border->focused && !border->is_proxy;
   SLSTransactionSetWindowLevel(transaction, border->wid, level);
-  SLSTransactionSetWindowSubLevel(transaction, border->wid, sub_level);
+  SLSTransactionSetWindowSubLevel(transaction,
+                                  border->wid,
+                                  pin_above ? sub_level + 1 : sub_level);
   SLSTransactionOrderWindow(transaction,
                             border->wid,
                             border->auto_inset_edges ? BORDER_ORDER_ABOVE

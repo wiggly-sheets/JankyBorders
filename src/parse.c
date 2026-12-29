@@ -317,7 +317,87 @@ static bool parse_multi(struct color_style* style, const char* token) {
   return true;
 }
 
+// Comma separated lists: one color for every side, two for top/bottom, or
+// four for top/right/bottom/left. Omitted sides stay transparent.
+static bool parse_color_list_segment(const char* start,
+                                     const char* end,
+                                     struct color_style* style,
+                                     bool glow) {
+  uint32_t parsed[4] = { 0 };
+  int count = 0;
+  const char* cursor = start;
+  while (true) {
+    if (count >= 4) return false;
+    while (cursor < end && (*cursor == ' ' || *cursor == '\t')) ++cursor;
+    if (end - cursor < 3 || cursor[0] != '0'
+        || (cursor[1] != 'x' && cursor[1] != 'X')) {
+      return false;
+    }
+    cursor += 2;
+    const char* digits = cursor;
+    while (cursor < end && isxdigit((unsigned char)*cursor)) ++cursor;
+    size_t length = (size_t)(cursor - digits);
+    if (!length || length > 8) return false;
+    char hex[9];
+    memcpy(hex, digits, length);
+    hex[length] = '\0';
+    parsed[count++] = (uint32_t)strtoul(hex, NULL, 16);
+    while (cursor < end && (*cursor == ' ' || *cursor == '\t')) ++cursor;
+    if (cursor == end) break;
+    if (*cursor != ',') return false;
+    ++cursor;
+  }
+
+  if (count != 1 && count != 2 && count != 4) return false;
+  if (count == 1) {
+    style->stype = COLOR_STYLE_SOLID;
+    style->glow = glow;
+    style->color = parsed[0];
+    return true;
+  }
+  style->stype = COLOR_STYLE_MULTI;
+  style->glow = glow;
+  if (count == 2) {
+    style->multi.top = parsed[0];
+    style->multi.bottom = parsed[1];
+    style->multi.left = 0;
+    style->multi.right = 0;
+  } else {
+    style->multi.top = parsed[0];
+    style->multi.right = parsed[1];
+    style->multi.bottom = parsed[2];
+    style->multi.left = parsed[3];
+  }
+  return true;
+}
+
+static bool has_top_level_comma(const char* start, const char* end) {
+  int depth = 0;
+  for (const char* cursor = start; cursor < end; ++cursor) {
+    if (*cursor == '(') depth++;
+    else if (*cursor == ')') {
+      if (depth == 0) return false;
+      depth--;
+    } else if (*cursor == ',' && depth == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static bool parse_color_style(struct color_style* style, const char* token) {
+  size_t token_length = strlen(token);
+  if (has_top_level_comma(token, token + token_length)) {
+    return parse_color_list_segment(token, token + token_length, style, false);
+  }
+  if (token_length > 6 && str_starts_with((char*)token, "glow(")
+      && token[token_length - 1] == ')') {
+    const char* inner_start = token + strlen("glow(");
+    const char* inner_end = token + token_length - 1;
+    if (has_top_level_comma(inner_start, inner_end)) {
+      return parse_color_list_segment(inner_start, inner_end, style, true);
+    }
+  }
   if (parse_multi(style, token)
       || parse_gradient(style,
                      token,
@@ -841,6 +921,9 @@ struct float_setting {
 };
 
 static const struct float_setting float_settings[] = {
+  { "gap=", "gap", offsetof(struct settings, border_gap), 0, false,
+    FLOAT_SETTING_NON_NEGATIVE, 0.0f, DOUBLE_BORDER_GAP_MAX,
+    BORDER_UPDATE_MASK_ALL },
   { "double_gap=", "double_gap",
     offsetof(struct settings, double_border_gap), 0, false,
     FLOAT_SETTING_NON_NEGATIVE, 0.0f, DOUBLE_BORDER_GAP_MAX,

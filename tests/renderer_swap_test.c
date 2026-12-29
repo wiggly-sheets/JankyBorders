@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 
@@ -488,7 +489,44 @@ static void test_unchanged_renderer_never_rebuilds(void) {
   pthread_mutex_destroy(&cg_border.mutex);
 }
 
+static void test_cross_style_fade(void) {
+  struct settings settings = { .fade_duration = 1.0f };
+  settings.inactive_window = (struct border_appearance) {
+    .layer_count = 1,
+    .layers = { { .stype = COLOR_STYLE_SOLID,
+                  .color = 0xffff0000,
+                  .glow = true } },
+  };
+  settings.active_window = (struct border_appearance) {
+    .layer_count = 1,
+    .layers = { { .stype = COLOR_STYLE_GRADIENT,
+                  .gradient = { .direction = TL_TO_BR,
+                                .color1 = 0xff0000ff,
+                                .color2 = 0xff00ff00 } } },
+  };
+  struct border border = { .focus_level = 0.5f };
+  struct color_style layer = settings.active_window.layers[0];
+  float glow = 0.0f;
+
+  border_fade_style(&border, &settings, 0, &layer, &glow);
+  assert(layer.stype == COLOR_STYLE_GRADIENT);
+  assert(layer.glow);
+  assert(fabsf(glow - 0.5f) < 0.0001f);
+  assert(layer.gradient.direction == TL_TO_BR);
+  assert(layer.gradient.color1
+         == colors_lerp(0xffff0000, 0xff0000ff, 0.5f));
+  assert(layer.gradient.color2
+         == colors_lerp(0xffff0000, 0xff00ff00, 0.5f));
+
+  border.focus_level = 0.0f;
+  border_fade_style(&border, &settings, 0, &layer, &glow);
+  assert(layer.stype == COLOR_STYLE_SOLID);
+  assert(layer.color == 0xffff0000);
+  assert(glow == 1.0f);
+}
+
 int main(void) {
+  test_cross_style_fade();
   test_layer_window_rebuilds_when_cg_is_requested();
   test_cg_window_rebuilds_when_layer_is_requested();
   test_unchanged_renderer_never_rebuilds();

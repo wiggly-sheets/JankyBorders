@@ -103,6 +103,11 @@ API, thereby being faster than comparable tools.
 	for a single color, only the first double width is used. Widths must be from
 	_0.1_ through _256_ points.
 
+*gap=<float>*
+	Sets the outward transparent gap between the window and an outside border.
+	The value must be from _0_ through _256_. The default is _0_. Ignored for
+	_inside_ borders.
+
 *double_gap=<float>*
 	Sets the transparent gap between double-border layers. The value must be
 	from _0_ through _256_. The default is _0_.
@@ -231,6 +236,12 @@ could be issued. The file is read by _/bin/sh_ and does not need to be executabl
 	red channel, _G_ the green channel and _B_ the blue channel. All
 	constituents take a base 16 number, i.e. _0-F_.
 
+	Alternatively, a comma separated list of solid colors colors the sides: one
+	color for the whole border, two for the top and bottom, or four for the
+	top, right, bottom, and left. Sides left out of the list stay transparent.
+	For example, _active_color=0xffff0000,0xff0000ff_ draws a red top and a
+	blue bottom. _glow(<color>)_ also accepts a comma separated list.
+
 	The color argument can take the special values: ++
 	_double(<color>,<color>)_ ++
 	_multi(left=0xAARRGGBB,top=0xAARRGGBB,right=0xAARRGGBB,bottom=0xAARRGGBB)_ ++
@@ -247,7 +258,7 @@ could be issued. The file is read by _/bin/sh_ and does not need to be executabl
 	Wrap each nested color independently; _glow(double(...))_ is not supported.
 	_multi(...)_ colors each edge independently. All four solid colors are
 	required; it cannot be nested inside _double(...)_. Corners use their
-	adjacent vertical edge color.
+	adjacent vertical edge color, as do comma separated lists.
 
 	A glowing gradient uses the gradient color at each point of the glow, so
 	every edge glows in its own color instead of one blended average.

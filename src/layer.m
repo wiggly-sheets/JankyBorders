@@ -28,7 +28,7 @@ static float layer_extent(const struct layer_style* style) {
   float extent = drawing_style_extent(style->outer_offset,
                                       style->corner_radius,
                                       style->inner_radius);
-  if (style->color.glow) extent += 14.f;
+  if (style->glow > 0.f) extent += 14.f;
   return extent;
 }
 
@@ -65,12 +65,19 @@ static CGImageRef layer_render(const struct layer_style* style, CGSize size, int
   bool glow_pass = pass == LAYER_PASS_GLOW;
   bool background_only = pass == LAYER_PASS_BACKGROUND;
   bool gradient = style->color.stype == COLOR_STYLE_GRADIENT;
-  bool glow = style->color.glow;
   bool square = style->border_style == BORDER_STYLE_SQUARE;
   bool uniform = style->border_style == BORDER_STYLE_ROUND_UNIFORM;
+  bool has_gap = style->border_gap > 0.f && !style->inside;
 
   CGRect frame = { CGPointZero, size };
   CGRect path_rect = CGRectInset(frame, style->outer_offset, style->outer_offset);
+  CGRect stroke_rect = path_rect;
+  float stroke_radius = style->corner_radius;
+  if (has_gap) {
+    float gap_offset = style->border_gap + style->border_width / 2.f;
+    stroke_rect = CGRectInset(path_rect, -gap_offset, -gap_offset);
+    stroke_radius += gap_offset;
+  }
 
   CGMutablePathRef inner_clip_path = CGPathCreateMutable();
   if (style->truly_square) {
@@ -89,20 +96,25 @@ static CGImageRef layer_render(const struct layer_style* style, CGSize size, int
   if (!background_only) {
     CGContextSaveGState(context);
     if (mask || glow_pass)
-      drawing_set_stroke_and_fill(context, 0xffffffff, glow_pass);
+      drawing_set_stroke_and_fill(context, 0xffffffff, glow_pass ? 1.0f : 0.0f);
     else if (!gradient)
-      drawing_set_stroke_and_fill(context, style->color.color, glow);
+      drawing_set_stroke_and_fill(context, style->color.color, style->glow);
     CGContextSetLineWidth(context, style->border_width);
     drawing_clip_between_rect_and_path(context, frame, inner_clip_path);
 
     if (square) {
       if (mask || glow_pass || !gradient) {
+        float square_inset = has_gap
+                             ? -(style->border_gap
+                                 + style->border_width / 2.f)
+                             : -style->border_width / 2.f;
         drawing_draw_square_with_inset(context,
                                        path_rect,
-                                       -style->border_width / 2.f);
+                                       square_inset,
+                                       !has_gap);
       }
     } else {
-      if (uniform && !mask && !glow_pass) {
+      if (uniform && !mask && !glow_pass && !has_gap) {
         drawing_draw_rounded_rect_with_inset(context,
                                              path_rect,
                                              style->corner_radius,
@@ -110,8 +122,8 @@ static CGImageRef layer_render(const struct layer_style* style, CGSize size, int
       }
       if (mask || glow_pass || !gradient) {
         drawing_draw_rounded_rect_with_inset(context,
-                                             path_rect,
-                                             style->corner_radius,
+                                             stroke_rect,
+                                             stroke_radius,
                                              false                );
       }
     }
@@ -201,10 +213,13 @@ static bool layer_style_equal(const struct layer_style* a, const struct layer_st
     return false;
 
   return a->border_width  == b->border_width
+      && a->border_gap    == b->border_gap
+      && a->glow          == b->glow
       && a->corner_radius == b->corner_radius
       && a->inner_radius  == b->inner_radius
       && a->outer_offset  == b->outer_offset
       && a->border_style  == b->border_style
+      && a->inside        == b->inside
       && a->truly_square  == b->truly_square;
 }
 
@@ -237,7 +252,7 @@ static bool layer_art_build(struct layer_art* art, const struct layer_style* sty
   bool gradient = style->color.stype == COLOR_STYLE_GRADIENT;
   bool uniform = style->border_style == BORDER_STYLE_ROUND_UNIFORM;
   bool background = gradient && layer_background_paintable(style);
-  bool glow = gradient && style->color.glow;
+  bool glow = gradient && style->glow > 0.f;
 
   bool base = !gradient || uniform;
 
@@ -586,6 +601,7 @@ bool layer_border_update(struct layer_border* border, const struct layer_style* 
           border->glow_mask.contents = (id)art->glow;
           border->glow_mask.contentsCenter = art->contents_center;
           layer_gradient_apply(border->glow_gradient, &style->color.gradient);
+          border->glow_gradient.opacity = style->glow;
           border->glow_gradient.hidden = NO;
         } else if (border->glow_gradient) {
           border->glow_gradient.hidden = YES;

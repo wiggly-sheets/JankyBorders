@@ -5,7 +5,7 @@
 .nh
 .ad l
 .\" Begin generated content:
-.TH "borders" "1" "2026\-12\-10"
+.TH "borders" "1" "2026\-12\-29"
 .PP
 .SH NAME
 .PP
@@ -138,6 +138,13 @@ Determines the width of the border.\& For example, width=5.\&0 creates a border
 outer and inner widths respectively.\& A scalar width applies to both layers;
 for a single color, only the first double width is used.\& Widths must be from
 \fI0.\&1\fR through \fI256\fR points.\&
+.PP
+.RE
+\fBgap=<float>\fR
+.RS 4
+Sets the outward transparent gap between the window and an outside border.\&
+The value must be from \fI0\fR through \fI256\fR.\& The default is \fI0\fR.\& Ignored for
+\fIinside\fR borders.\&
 .PP
 .RE
 \fBdouble_gap=<float>\fR
@@ -315,6 +322,12 @@ A color formatted as \fI0xAARRGGBB\fR, where \fIA\fR is the alpha channel, \fIR\
 red channel, \fIG\fR the green channel and \fIB\fR the blue channel.\& All
 constituents take a base 16 number, i.\&e.\& \fI0\-F\fR.\&
 .PP
+Alternatively, a comma separated list of solid colors colors the sides: one
+color for the whole border, two for the top and bottom, or four for the
+top, right, bottom, and left.\& Sides left out of the list stay transparent.\&
+For example, \fIactive_color=0xffff0000,0xff0000ff\fR draws a red top and a
+blue bottom.\& \fIglow(<color>)\fR also accepts a comma separated list.\&
+.PP
 The color argument can take the special values: 
 .br
 \fIdouble(<color>,<color>)\fR 
@@ -341,7 +354,7 @@ gradient.\& For example:
 Wrap each nested color independently; \fIglow(double(.\&.\&.\&))\fR is not supported.\&
 \fImulti(.\&.\&.\&)\fR colors each edge independently.\& All four solid colors are
 required; it cannot be nested inside \fIdouble(.\&.\&.\&)\fR.\& Corners use their
-adjacent vertical edge color.\&
+adjacent vertical edge color, as do comma separated lists.\&
 .PP
 A glowing gradient uses the gradient color at each point of the glow, so
 every edge glows in its own color instead of one blended average.\&

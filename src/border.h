@@ -85,6 +85,7 @@ struct settings {
 
   float border_width;
   float inner_border_width;
+  float border_gap;
   float double_border_gap;
   float blur_radius;
   float active_blur_radius;

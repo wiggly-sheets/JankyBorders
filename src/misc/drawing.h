@@ -151,14 +151,14 @@ static inline void drawing_set_stroke(CGContextRef context, uint32_t color) {
   CGContextSetRGBStrokeColor(context, r, g, b, a);
 }
 
-static inline void drawing_set_stroke_and_fill(CGContextRef context, uint32_t color, bool glow) {
+static inline void drawing_set_stroke_and_fill(CGContextRef context, uint32_t color, float glow) {
   float a,r,g,b;
   colors_from_hex(color, &a, &r, &g, &b);
   CGContextSetRGBFillColor(context, r, g, b, a);
   CGContextSetRGBStrokeColor(context, r, g, b, a);
 
-  if (glow) {
-    CGColorRef color_ref = CGColorCreateGenericRGB(r, g, b, 1.0);
+  if (glow > 0.f) {
+    CGColorRef color_ref = CGColorCreateGenericRGB(r, g, b, glow);
     CGContextSetShadowWithColor(context, CGSizeZero, 10.0, color_ref);
     CGColorRelease(color_ref);
   }
@@ -190,13 +190,15 @@ static inline void drawing_add_rounded_rect(CGContextRef context, CGRect rect, f
   CFRelease(stroke_path);
 }
 
-static inline void drawing_draw_square_with_inset(CGContextRef context, CGRect rect, float inset) {
+static inline void drawing_draw_square_with_inset(CGContextRef context, CGRect rect, float inset, bool fill) {
   drawing_add_rect_with_inset(context, rect, inset);
-  CGContextFillPath(context);
+  if (fill) CGContextFillPath(context);
+  else CGContextStrokePath(context);
 }
 
-static inline void drawing_draw_square_gradient_with_inset(CGContextRef context,CGGradientRef gradient, CGPoint dir[2], CGRect rect, float inset) {
+static inline void drawing_draw_square_gradient_with_inset(CGContextRef context,CGGradientRef gradient, CGPoint dir[2], CGRect rect, float inset, bool fill) {
   drawing_add_rect_with_inset(context, rect, inset);
+  if (!fill) CGContextReplacePathWithStrokedPath(context);
   CGContextClip(context);
   CGContextDrawLinearGradient(context, gradient, dir[0], dir[1], 0);
 }

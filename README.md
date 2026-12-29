@@ -48,7 +48,8 @@ Every border setting can be changed at runtime by running `borders` again with n
 ### What is new in this fork
 
 - Double borders with independent outer and inner color styles and a configurable gap
-- Gradient, glow, and glow-on-gradient rendering, including per-edge `multi(...)` colors
+- Gradient, glow, and glow-on-gradient rendering, including per-edge `multi(...)` and comma-separated side colors
+- Outward spacing with `gap=<float>` between a window and its border
 - Focus animations, inactive animations, shimmer, fade, and pulse
 - Focus-aware window backgrounds, blur, and a CoreAnimation renderer with a CoreGraphics fallback
 - `position=inside` and `position=auto` for edge-to-edge and display-touching windows
@@ -65,6 +66,7 @@ Every border setting can be changed at runtime by running `borders` again with n
 - `style=round` (follows the detected window radius), `style=uniform` (fixed radius), `style=square`, or `style=none`
 - `position=inside` draws within the window bounds, so maximized and edge-to-edge windows keep a visible border
 - `position=auto` draws outside, except on display-touching edges where the border moves inside
+- `gap=<float>` leaves transparent space between the window and an outside border
 - `active_only=on` borders only the focused window and saves backing surfaces
 - `hide_single_window=on` hides borders on a Space until it holds more than one window
 - `toggle=on` hides every border without losing the current colors or widths
@@ -93,6 +95,7 @@ borders \
 - `animate(gradient(...),spin,4)` rotates the angle, `cycle` shifts the hues; the last value is seconds per turn
 - `glow(color)` adds an outer glow
 - `multi(left=...,top=...,right=...,bottom=...)` colors every edge separately
+- `0xff0000,0x0000ff` colors top and bottom; four comma-separated colors set top, right, bottom, and left. Omitted sides stay transparent, and `glow(...)` accepts the same list
 - `glow(gradient(...))` glows in the border's own gradient colors, not one blended average
 
 ### Adaptive color
@@ -297,6 +300,10 @@ The release asset is built with both architectures:
 ```bash
 make CFLAGS="-std=c99 -O3 -g -arch arm64 -arch x86_64"
 ```
+
+### Build troubleshooting
+
+If the build fails with `unknown type name 'CFAttributedStringRef'` or an error mentioning `CF_BRIDGED_MUTABLE_TYPE(NSMutableString)`, an LLVM `clang` is shadowing Apple's compiler. Check that `which clang` prints `/usr/bin/clang`; if Homebrew `llvm` is installed, remove it with `brew uninstall llvm`.
 
 ---
 

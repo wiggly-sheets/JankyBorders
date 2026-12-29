@@ -53,6 +53,27 @@ int main(void) {
   assert_rect(border.drawing_bounds,
               CGRectMake(15.0, 15.0, 300.0, 400.0));
 
+  settings.border_gap = 2.0f;
+  assert(border_calculate_bounds(&border, &frame, &settings));
+  assert_rect(frame, CGRectMake(0.0, 0.0, 334.0, 434.0));
+  assert_close(border.origin.x, 83.0);
+  assert_close(border.origin.y, 183.0);
+  assert_rect(border.drawing_bounds,
+              CGRectMake(17.0, 17.0, 300.0, 400.0));
+  settings.border_gap = 0.0f;
+
+  struct settings square = {
+    .active_window = { .layer_count = 1 },
+    .inactive_window = { .layer_count = 1 },
+    .border_width = 100.0f,
+    .border_style = BORDER_STYLE_SQUARE,
+    .border_order = BORDER_ORDER_ABOVE,
+    .border_position = BORDER_POSITION_OUTSIDE,
+  };
+  assert(border_truly_square_applies(&square));
+  square.border_gap = 1.0f;
+  assert(!border_truly_square_applies(&square));
+
   settings.border_position = BORDER_POSITION_INSIDE;
   assert(border_calculate_bounds(&border, &frame, &settings));
   assert_rect(frame, CGRectMake(0.0, 0.0, 300.0, 400.0));

@@ -45,6 +45,7 @@ struct mach_server g_mach_server;
                                                 .color = 0x00000000         },
                                 .border_width = 4.f,
                                 .inner_border_width = 4.f,
+                                .border_gap = 0.f,
                                 .double_border_gap = 0.f,
                                 .blur_radius = 0,
                                 .border_style = BORDER_STYLE_ROUND,

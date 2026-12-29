@@ -84,6 +84,17 @@ int main(void) {
   assert(parse_one(&settings, gap_leading_ws) == 0);
   assert(settings.double_border_gap == 256.0f);
 
+  char border_gap[] = "gap=256";
+  assert(parse_one(&settings, border_gap) == BORDER_UPDATE_MASK_ALL);
+  assert(settings.border_gap == 256.0f);
+  char border_gap_high[] = "gap=257";
+  assert(parse_one(&settings, border_gap_high) == 0);
+  char border_gap_negative[] = "gap=-1";
+  assert(parse_one(&settings, border_gap_negative) == 0);
+  char border_gap_trailing[] = "gap=2px";
+  assert(parse_one(&settings, border_gap_trailing) == 0);
+  assert(settings.border_gap == 256.0f);
+
   char width_min[] = "width=0.1";
   assert(parse_one(&settings, width_min) == BORDER_UPDATE_MASK_ALL);
   assert(settings.border_width == 0.1f);

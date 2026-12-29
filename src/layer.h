@@ -12,10 +12,13 @@ struct layer_style {
   struct color_style color;
   struct color_style background;
   float border_width;
+  float border_gap;
+  float glow;
   float corner_radius;
   float inner_radius;
   float outer_offset;
   char border_style;
+  bool inside;
   bool truly_square;
 };
 
